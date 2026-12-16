@@ -1,0 +1,179 @@
+package com.suhub.app.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.suhub.app.DownloadService
+import com.suhub.app.LinkImport
+import com.suhub.app.Mode
+import com.suhub.app.Prefs
+import com.suhub.app.Queue
+import com.suhub.app.SpeedLimit
+import com.suhub.app.Task
+import com.suhub.app.Tokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+@Composable
+fun DownloadToolsCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var limit by remember { mutableStateOf(Prefs.speedLimitKbps(context)) }
+    var limitMenu by remember { mutableStateOf(false) }
+    var wifiOnly by remember { mutableStateOf(Prefs.wifiOnly(context)) }
+    var note by remember { mutableStateOf<String?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = LinkImport.export(Queue.snapshot())
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write((if (text.isEmpty()) "" else text + "\n").toByteArray())
+                        }
+                        true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                note = when {
+                    !ok -> "Could not export links"
+                    text.isEmpty() -> "Queue is empty"
+                    else -> "Links exported"
+                }
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val links = withContext(Dispatchers.IO) {
+                    try {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                            LinkImport.parse(reader.readText())
+                        } ?: emptyList()
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
+                if (links.isEmpty()) {
+                    note = "No links found in the file"
+                } else {
+                    val now = System.currentTimeMillis()
+                    Queue.addAll(links.map { url ->
+                        Task(
+                            id = UUID.randomUUID().toString(),
+                            url = url,
+                            mode = Mode.VIDEO,
+                            createdAt = now
+                        )
+                    })
+                    DownloadService.start(context)
+                    note = "Added " + links.size + " links"
+                }
+            }
+        }
+    }
+
+    SectionCard("Downloads") {
+        Box {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Tokens.Row.dp)
+                    .clickable { limitMenu = true }
+            ) {
+                Text("Speed limit", modifier = Modifier.weight(1f))
+                Text(
+                    text = SpeedLimit.label(limit),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Icon(
+                    imageVector = Icons.Filled.ArrowDropDown,
+                    contentDescription = "Speed limit",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            DropdownMenu(expanded = limitMenu, onDismissRequest = { limitMenu = false }) {
+                SpeedLimit.choices.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(SpeedLimit.label(option)) },
+                        onClick = {
+                            limit = option
+                            Prefs.setSpeedLimitKbps(context, option)
+                            limitMenu = false
+                        }
+                    )
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().height(Tokens.Row.dp)
+        ) {
+            Text("Wi-Fi only", modifier = Modifier.weight(1f))
+            Switch(
+                checked = wifiOnly,
+                onCheckedChange = {
+                    wifiOnly = it
+                    Prefs.setWifiOnly(context, it)
+                }
+            )
+        }
+        Spacer(Modifier.height(Tokens.Space8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Start
+        ) {
+            OutlinedButton(
+                onClick = { exportLauncher.launch("suhub-links.txt") },
+                modifier = Modifier.height(Tokens.Button.dp)
+            ) { Text("Export links") }
+            Spacer(Modifier.width(Tokens.Space8.dp))
+            OutlinedButton(
+                onClick = { importLauncher.launch(arrayOf("text/plain", "text/*")) },
+                modifier = Modifier.height(Tokens.Button.dp)
+            ) { Text("Import links") }
+        }
+        note?.let {
+            Spacer(Modifier.height(Tokens.Space8.dp))
+            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        }
+    }
+}

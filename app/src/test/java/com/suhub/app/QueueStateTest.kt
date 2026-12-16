@@ -110,4 +110,33 @@ class QueueStateTest {
         assertTrue(running.hasActive())
         assertFalse(running.update("a") { it.copy(status = TaskStatus.DONE) }.hasActive())
     }
+
+    @Test
+    fun moveUpAndDownReorderWaitingTasks() {
+        val state = QueueState().add(task("a")).add(task("b")).add(task("c"))
+        val movedUp = state.moveUp("c")
+        assertEquals(listOf("a", "c", "b"), movedUp.tasks.map { it.id })
+        val movedDown = movedUp.moveDown("a")
+        assertEquals(listOf("c", "a", "b"), movedDown.tasks.map { it.id })
+    }
+
+    @Test
+    fun moveStopsAtTheEdgesAndIgnoresOtherStates() {
+        val state = QueueState().add(task("a")).add(task("b"))
+        assertEquals(state, state.moveUp("a"))
+        assertEquals(state, state.moveDown("b"))
+        val done = state.update("a") { it.copy(status = TaskStatus.DONE) }
+        assertEquals(done, done.moveUp("a"))
+    }
+
+    @Test
+    fun moveJumpsOverFinishedRowsBetweenQueuedTasks() {
+        val state = QueueState()
+            .add(task("a"))
+            .add(task("b"))
+            .add(task("c"))
+            .update("b") { it.copy(status = TaskStatus.DONE) }
+        val moved = state.moveUp("c")
+        assertEquals(listOf("c", "b", "a"), moved.tasks.map { it.id })
+    }
 }

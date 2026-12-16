@@ -36,6 +36,8 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit) {
         Spacer(Modifier.height(Tokens.Space16.dp))
         EngineCard()
         StorageCard()
+        DownloadToolsCard()
+        HistoryCard()
         SettingsCard(light, onLightChange)
         AboutCard()
         Spacer(Modifier.height(Tokens.Space8.dp))
