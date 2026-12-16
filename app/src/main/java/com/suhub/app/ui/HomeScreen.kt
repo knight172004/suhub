@@ -52,11 +52,17 @@ import com.suhub.app.DownloadService
 import com.suhub.app.Engine
 import com.suhub.app.EngineState
 import com.suhub.app.Files
+import com.suhub.app.FormatOption
+import com.suhub.app.FormatKind
 import com.suhub.app.Format
+import com.suhub.app.LinkProbeResult
+import com.suhub.app.MediaFormats
 import com.suhub.app.Mode
+import com.suhub.app.Prefs
 import com.suhub.app.Preview
 import com.suhub.app.PreviewReader
 import com.suhub.app.Queue
+import com.suhub.app.SubtitleChoices
 import com.suhub.app.Task
 import com.suhub.app.Thumbs
 import com.suhub.app.Tokens
@@ -75,30 +81,110 @@ fun HomeScreen() {
     var link by rememberSaveable { mutableStateOf("") }
     var mode by remember { mutableStateOf(Mode.VIDEO) }
     var preview by remember { mutableStateOf<Preview?>(null) }
+    var playlist by remember { mutableStateOf<com.suhub.app.PlaylistInfo?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var justQueued by remember { mutableStateOf(false) }
+    var queuedCount by remember { mutableStateOf(0) }
+    var pickedFormat by remember { mutableStateOf<FormatOption?>(null) }
+    var sheetOpen by remember { mutableStateOf(false) }
+    var audioContainer by remember { mutableStateOf(Prefs.audioContainer(context)) }
+    var subLangs by remember { mutableStateOf(Prefs.subtitleLangs(context)) }
     val engineState by Engine.state.collectAsState()
+    val ffmpegReady by Engine.ffmpegReady.collectAsState()
 
     val clean = link.trim()
     val valid = Urls.isUrl(clean)
 
     LaunchedEffect(clean, engineState) {
         preview = null
+        playlist = null
         error = null
         loading = false
         justQueued = false
+        queuedCount = 0
+        pickedFormat = null
+        sheetOpen = false
         if (!valid || engineState !is EngineState.Ready) return@LaunchedEffect
         delay(600)
         loading = true
         try {
-            val result = withContext(Dispatchers.IO) { PreviewReader.read(app, clean) }
-            if (result != null) preview = result else error = "Could not read this link"
+            val result = withContext(Dispatchers.IO) { PreviewReader.probe(app, clean) }
+            when (result) {
+                is LinkProbeResult.Single -> {
+                    preview = result.preview
+                    pickedFormat = MediaFormats.defaultFor(mode, result.preview.formats)
+                    if (result.preview.subtitleLangs.isNotEmpty()) {
+                        SubtitleChoices.update(result.preview.subtitleLangs)
+                    }
+                }
+                is LinkProbeResult.Playlist -> {
+                    playlist = result.info
+                }
+                null -> error = "Could not read this link"
+            }
         } catch (t: Throwable) {
             error = "Could not read this link"
         } finally {
             loading = false
         }
+    }
+
+    val currentPlaylist = playlist
+    if (currentPlaylist != null) {
+        PlaylistPicker(
+            info = currentPlaylist,
+            mode = mode,
+            onMode = { mode = it },
+            onCancel = { playlist = null }
+        ) { entries ->
+            val now = System.currentTimeMillis()
+            val tasks = entries.sortedBy { it.index }.map { entry ->
+                Task(
+                    id = UUID.randomUUID().toString(),
+                    url = entry.url,
+                    mode = mode,
+                    title = entry.title,
+                    playlistIndex = entry.index,
+                    sizeBytes = entry.sizeBytes,
+                    createdAt = now
+                )
+            }
+            Queue.addAll(tasks)
+            DownloadService.start(app)
+            playlist = null
+            justQueued = true
+            queuedCount = tasks.size
+        }
+        return
+    }
+
+    val previewFormats = preview?.formats ?: emptyList()
+    val wantedKind = if (mode == Mode.AUDIO) FormatKind.AUDIO else FormatKind.VIDEO
+    val activeFormat: FormatOption? = pickedFormat
+        ?.takeIf { it.kind == wantedKind }
+        ?: MediaFormats.defaultFor(mode, previewFormats)
+
+    val openPreview = preview
+    if (sheetOpen && openPreview != null) {
+        FormatSheet(
+            preview = openPreview,
+            mode = mode,
+            selected = activeFormat,
+            audioContainer = audioContainer,
+            subtitleLangs = subLangs,
+            onPickFormat = { option, pickedMode ->
+                pickedFormat = option
+                mode = pickedMode
+            },
+            onAudioContainer = { audioContainer = it },
+            onSubtitleLangs = {
+                subLangs = it
+                Prefs.setSubtitleLangs(context, it)
+            },
+            onClose = { sheetOpen = false }
+        )
+        return
     }
 
     Column(
@@ -156,23 +242,47 @@ fun HomeScreen() {
                 label = { Text("Audio") }
             )
         }
+        if (mode == Mode.AUDIO) {
+            Spacer(Modifier.height(Tokens.Space8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AUDIO_CONTAINERS.forEach { container ->
+                    FilterChip(
+                        selected = audioContainer == container,
+                        onClick = {
+                            audioContainer = container
+                            Prefs.setAudioContainer(context, container)
+                        },
+                        label = { Text(container) },
+                        modifier = Modifier.padding(end = Tokens.Space8.dp)
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(Tokens.Space16.dp))
         Button(
             onClick = {
-                val sniffed = SniffStore.bestFallback(clean)
-                val task = Task(
-                    id = UUID.randomUUID().toString(),
-                    url = clean,
-                    mode = mode,
-                    formatId = if (mode == Mode.VIDEO) preview?.bestFormatId else null,
-                    title = preview?.title ?: "",
-                    sizeBytes = if (mode == Mode.VIDEO) (preview?.sizeBytes ?: 0L) else 0L,
-                    referer = if (sniffed != null) clean else "",
-                    fallbackUrl = sniffed?.url
-                )
-                Queue.add(task)
-                DownloadService.start(app)
-                justQueued = true
+                if (mode == Mode.AUDIO && !ffmpegReady) {
+                    error = "Audio conversion needs ffmpeg, which is not available"
+                } else {
+                    error = null
+                    val sniffed = SniffStore.bestFallback(clean)
+                    val task = Task(
+                        id = UUID.randomUUID().toString(),
+                        url = clean,
+                        mode = mode,
+                        formatId = activeFormat?.selector,
+                        title = preview?.title ?: "",
+                        sizeBytes = if (mode == Mode.VIDEO) (activeFormat?.sizeBytes ?: preview?.sizeBytes ?: 0L) else 0L,
+                        referer = if (sniffed != null) clean else "",
+                        fallbackUrl = sniffed?.url,
+                        audioContainer = audioContainer,
+                        quality = activeFormat?.qualityLabel ?: ""
+                    )
+                    Queue.add(task)
+                    DownloadService.start(app)
+                    justQueued = true
+                    queuedCount = 1
+                }
             },
             enabled = valid,
             modifier = Modifier
@@ -183,7 +293,8 @@ fun HomeScreen() {
 
         if (justQueued) {
             Spacer(Modifier.height(Tokens.Space8.dp))
-            Text("Added to downloads", color = MaterialTheme.colorScheme.primary)
+            val message = if (queuedCount > 1) "Added $queuedCount items" else "Added to downloads"
+            Text(message, color = MaterialTheme.colorScheme.primary)
         }
 
         if (loading) {
@@ -203,6 +314,15 @@ fun HomeScreen() {
         preview?.let { p ->
             Spacer(Modifier.height(Tokens.Space16.dp))
             PreviewCard(p)
+            Spacer(Modifier.height(Tokens.Space12.dp))
+            OutlinedButton(
+                onClick = { sheetOpen = true },
+                modifier = Modifier.height(Tokens.Button.dp),
+                shape = RoundedCornerShape(Tokens.Radius16.dp)
+            ) {
+                val label = activeFormat?.label ?: "Best quality"
+                Text("Format: $label")
+            }
         }
         Spacer(Modifier.height(Tokens.Space24.dp))
     }
