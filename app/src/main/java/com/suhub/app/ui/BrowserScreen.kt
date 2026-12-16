@@ -284,7 +284,7 @@ fun BrowserScreen() {
                         menuOpen = false
                         overlay = "cookies"
                     })
-                    DropdownMenuItem(text = { Text("Site permissions") }, onClick = {
+                    DropdownMenuItem(text = { Text("Site info") }, onClick = {
                         menuOpen = false
                         overlay = "sites"
                     })
@@ -316,6 +316,21 @@ fun BrowserScreen() {
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                if (active.blockedRedirects > 0 || active.blockedPopups > 0) {
+                    val parts = ArrayList<String>()
+                    if (active.blockedRedirects > 0) {
+                        parts.add(active.blockedRedirects.toString() + if (active.blockedRedirects == 1) " redirect blocked" else " redirects blocked")
+                    }
+                    if (active.blockedPopups > 0) {
+                        parts.add(active.blockedPopups.toString() + if (active.blockedPopups == 1) " pop-up blocked" else " pop-ups blocked")
+                    }
+                    Text(
+                        text = parts.joinToString(" · "),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = Tokens.Space4.dp)
+                    )
+                }
                 if (active.media.isNotEmpty()) {
                     TextButton(
                         onClick = { overlay = "media" },
@@ -412,5 +427,14 @@ fun BrowserScreen() {
                 }
             }
         }
+    }
+
+    controller.guardPrompt?.let { prompt ->
+        GuardDialog(
+            prompt = prompt,
+            onOpenCurrent = { remember -> controller.allowGuardPrompt(openInCurrent = true, remember = remember) },
+            onOpenNewTab = { remember -> controller.allowGuardPrompt(openInCurrent = false, remember = remember) },
+            onBlock = { remember -> controller.blockGuardPrompt(remember) }
+        )
     }
 }

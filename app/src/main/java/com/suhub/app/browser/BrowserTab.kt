@@ -17,6 +17,8 @@ class BrowserTab(
     var loading by mutableStateOf(false)
     var progress by mutableStateOf(0)
     var blocked by mutableStateOf(0)
+    var blockedRedirects by mutableStateOf(0)
+    var blockedPopups by mutableStateOf(0)
     var media by mutableStateOf<List<MediaItem>>(emptyList())
 
     val isStart: Boolean get() = url == null

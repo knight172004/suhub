@@ -1,5 +1,6 @@
 package com.suhub.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.suhub.app.Prefs
 import com.suhub.app.Tokens
 import com.suhub.app.browser.BrowserController
+import com.suhub.app.browser.GuardMode
 
 @Composable
 fun BrowserSettingsOverlay(controller: BrowserController, onClose: () -> Unit) {
@@ -39,6 +42,7 @@ fun BrowserSettingsOverlay(controller: BrowserController, onClose: () -> Unit) {
     var custom by remember { mutableStateOf(Prefs.customUserAgent(context)) }
     var desktop by remember { mutableStateOf(Prefs.desktopMode(context)) }
     var noise by remember { mutableStateOf(Prefs.fingerprintNoise(context)) }
+    var guardMode by remember { mutableStateOf(Prefs.guardMode(context)) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -62,6 +66,47 @@ fun BrowserSettingsOverlay(controller: BrowserController, onClose: () -> Unit) {
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
             ) {
+                Text("Redirect & pop-up protection", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                GuardMode.values().forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                guardMode = mode
+                                controller.setGuardMode(mode)
+                            }
+                            .padding(vertical = Tokens.Space4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = guardMode == mode,
+                            onClick = {
+                                guardMode = mode
+                                controller.setGuardMode(mode)
+                            }
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(mode.label, fontSize = 15.sp)
+                            Text(
+                                text = mode.detail,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Temporary site rules last 30 minutes. Remember my choice in the dialog saves a permanent rule.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                OutlinedButton(
+                    onClick = { controller.resetAllGuardRules() },
+                    modifier = Modifier.height(Tokens.Button.dp)
+                ) { Text("Reset all site rules") }
+                Spacer(Modifier.height(Tokens.Space20.dp))
                 Text("User agent", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(Tokens.Space8.dp))
                 Text(

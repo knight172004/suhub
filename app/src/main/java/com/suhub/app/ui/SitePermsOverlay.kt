@@ -30,14 +30,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.Tokens
 import com.suhub.app.browser.BrowserController
+import com.suhub.app.browser.BrowserUrl
 import com.suhub.app.browser.CookieTools
+import com.suhub.app.browser.GuardKind
+import com.suhub.app.browser.GuardRuleAction
+import com.suhub.app.browser.GuardRules
 import com.suhub.app.browser.SitePerms
 
 @Composable
 fun SitePermsOverlay(controller: BrowserController, onClose: () -> Unit) {
     val context = LocalContext.current
     var version by remember { mutableStateOf(0) }
+    var temporary by remember { mutableStateOf(false) }
     val active = controller.activeTab()
+    val activeHost = BrowserUrl.hostOf(active?.url)
     val hosts = remember(version, controller.dataVersion, active?.url) {
         CookieTools.knownHosts(context, active?.url)
     }
@@ -51,7 +57,7 @@ fun SitePermsOverlay(controller: BrowserController, onClose: () -> Unit) {
             Spacer(Modifier.height(Tokens.Space16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Site permissions",
+                    text = "Site info",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
@@ -59,14 +65,84 @@ fun SitePermsOverlay(controller: BrowserController, onClose: () -> Unit) {
                 TextButton(onClick = onClose) { Text("Close") }
             }
             Spacer(Modifier.height(Tokens.Space12.dp))
-            if (hosts.isEmpty()) {
-                Text("Open a site first", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                if (activeHost.isNotEmpty()) {
+                    val stamp = controller.dataVersion + version
+                    Card(
+                        shape = RoundedCornerShape(Tokens.Radius16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Tokens.Space12.dp, vertical = Tokens.Space8.dp)
+                        ) {
+                            Text(activeHost, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(
+                                text = "Redirect & pop-up protection",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                            Spacer(Modifier.height(Tokens.Space4.dp))
+                            val redirectRule = remember(stamp, activeHost) {
+                                GuardRules.summary(context, activeHost, GuardKind.REDIRECT)
+                            }
+                            val popupRule = remember(stamp, activeHost) {
+                                GuardRules.summary(context, activeHost, GuardKind.POPUP)
+                            }
+                            Text("Redirects: " + redirectRule, fontSize = 13.sp)
+                            Text("Pop-ups: " + popupRule, fontSize = 13.sp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(Tokens.Row.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Temporary rule (30 min)", modifier = Modifier.weight(1f), fontSize = 14.sp)
+                                Switch(checked = temporary, onCheckedChange = { temporary = it })
+                            }
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = {
+                                    controller.setSiteGuardRule(activeHost, GuardKind.REDIRECT, GuardRuleAction.ALLOW, !temporary)
+                                    version += 1
+                                }) { Text("Allow redirects") }
+                                TextButton(onClick = {
+                                    controller.setSiteGuardRule(activeHost, GuardKind.REDIRECT, GuardRuleAction.BLOCK, !temporary)
+                                    version += 1
+                                }) { Text("Block redirects") }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = {
+                                    controller.setSiteGuardRule(activeHost, GuardKind.POPUP, GuardRuleAction.ALLOW, !temporary)
+                                    version += 1
+                                }) { Text("Allow pop-ups") }
+                                TextButton(onClick = {
+                                    controller.setSiteGuardRule(activeHost, GuardKind.POPUP, GuardRuleAction.BLOCK, !temporary)
+                                    version += 1
+                                }) { Text("Block pop-ups") }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = {
+                                    controller.resetSiteGuardRules(activeHost)
+                                    version += 1
+                                }) { Text("Reset this site") }
+                                TextButton(onClick = {
+                                    controller.resetAllGuardRules()
+                                    version += 1
+                                }) { Text("Reset all rules") }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(Tokens.Space12.dp))
+                }
+                if (hosts.isEmpty()) {
+                    Text("Open a site first", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
                     hosts.forEach { host ->
                         val perm = SitePerms.get(context, host)
                         Card(

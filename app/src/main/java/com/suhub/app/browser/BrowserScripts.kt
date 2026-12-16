@@ -294,14 +294,89 @@ object BrowserScripts {
   } catch (e) {}
 """
 
-    fun pageScript(shieldOn: Boolean, fingerprintNoise: Boolean = false): String {
+    private const val GUARD_HOOK = """
+  var __suhubGestureAt = 0;
+  function __suhubMark(e) {
+    try {
+      __suhubGestureAt = Date.now();
+      var t = e && e.target;
+      var a = t && t.closest ? t.closest('a') : null;
+      if (!a) return;
+      var h = a.href || a.getAttribute('href') || '';
+      if (!h) return;
+      try { SuhubBridge.tap(String(h)); } catch (e1) {}
+      var tg = (a.getAttribute('target') || '').toLowerCase();
+      if (tg === '_blank' && /^https?:/i.test(String(h))) {
+        try { SuhubBridge.popup(String(h), '1'); } catch (e2) {}
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+      }
+    } catch (e3) {}
+  }
+  try {
+    document.addEventListener('touchstart', __suhubMark, true);
+    document.addEventListener('pointerdown', __suhubMark, true);
+    document.addEventListener('click', __suhubMark, true);
+  } catch (e) {}
+  try {
+    window.open = function(u) {
+      try {
+        var target = '';
+        if (typeof u === 'string') target = u;
+        else if (u && u.href) target = u.href;
+        if (target) target = new URL(target, location.href).href;
+        if (target && /^https?:/i.test(target)) {
+          SuhubBridge.popup(target, (Date.now() - __suhubGestureAt) < 1200 ? '1' : '0');
+        }
+      } catch (e) {}
+      return null;
+    };
+  } catch (e) {}
+  try {
+    var guardMode = __GUARD_MODE__;
+    if (guardMode !== 'ALLOW') {
+      var killMeta = function() {
+        try {
+          var metas = document.querySelectorAll('meta[http-equiv]');
+          for (var i = 0; i < metas.length; i++) {
+            var m = metas[i];
+            var eq = (m.getAttribute('http-equiv') || '').toLowerCase();
+            if (eq !== 'refresh') continue;
+            var content = m.getAttribute('content') || '';
+            var idx = content.toLowerCase().indexOf('url=');
+            if (idx < 0) continue;
+            var raw = content.substring(idx + 4).replace(/^['"]|['"]$/g, '').trim();
+            var target = '';
+            try { target = new URL(raw, location.href).href; } catch (e) { continue; }
+            if (!target || !/^https?:/i.test(target)) continue;
+            var h1 = '', h2 = '';
+            try { h1 = location.hostname.toLowerCase(); h2 = new URL(target).hostname.toLowerCase(); } catch (e) {}
+            if (!h1 || h1 === h2) continue;
+            try { SuhubBridge.metaRefresh(target); } catch (e) {}
+            if (m.parentNode) m.parentNode.removeChild(m);
+          }
+        } catch (e) {}
+      };
+      killMeta();
+      try { setTimeout(killMeta, 1200); } catch (e) {}
+      try {
+        var guardObs = new MutationObserver(function() { killMeta(); });
+        guardObs.observe(document.documentElement || document, { childList: true, subtree: true });
+      } catch (e) {}
+    }
+  } catch (e) {}
+"""
+
+    fun pageScript(shieldOn: Boolean, fingerprintNoise: Boolean = false, guardMode: String = "ASK"): String {
         val shield = if (shieldOn) "true" else "false"
         val fp = if (fingerprintNoise) FINGERPRINT_NOISE else ""
+        val mode = if (guardMode == "STRICT" || guardMode == "ALLOW" || guardMode == "ASK") guardMode else "ASK"
         return "(function(){\n  var shield = " + shield + ";\n" +
             MEDIA_HOOK +
             "  if (shield) {\n" +
             SHIELD_EXTRA +
             "  }\n" +
+            GUARD_HOOK.replace("__GUARD_MODE__", "'" + mode + "'") +
             fp +
             "})();"
     }

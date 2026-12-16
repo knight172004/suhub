@@ -71,6 +71,15 @@ class QueueCodecTest {
     }
 
     @Test
+    fun decodeNullAndEmptyFormatIdStayNull() {
+        val raw = """{"paused":false,"tasks":[{"id":"a","url":"https://a","mode":"VIDEO","status":"QUEUED","formatId":null},{"id":"b","url":"https://b","mode":"VIDEO","status":"QUEUED","formatId":""}]}"""
+        val state = QueueCodec.decode(raw)
+        assertEquals(2, state.tasks.size)
+        assertNull(state.tasks[0].formatId)
+        assertNull(state.tasks[1].formatId)
+    }
+
+    @Test
     fun decodeSkipsEntriesWithoutIdOrUrl() {
         val raw = """{"paused":false,"tasks":[{"id":"","url":"https://a"},{"id":"b","url":""},{"id":"c","url":"https://c","mode":"VIDEO","status":"QUEUED"}]}"""
         val state = QueueCodec.decode(raw)

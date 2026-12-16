@@ -2,6 +2,7 @@ package com.suhub.app.browser
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
@@ -12,9 +13,11 @@ import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.WebResourceRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -24,6 +27,26 @@ import com.suhub.app.Prefs
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+data class GuardPrompt(
+    val tabId: String,
+    val kind: GuardKind,
+    val originalUrl: String,
+    val destUrl: String,
+    val originalHost: String,
+    val destHost: String,
+    val source: NavSource,
+    val automatic: Boolean
+)
+
+private class PendingNav(val url: String, val source: NavSource, val time: Long)
+
+private class TabGuard {
+    var lastTapUrl: String = ""
+    var lastTapAt: Long = 0L
+    val pending = ArrayList<PendingNav>()
+    val chain = ArrayDeque<ChainHop>()
+}
 
 /** Owns the WebViews, tabs, history, bookmarks, shield and media sniffing for the Browser tab. */
 @SuppressLint("SetJavaScriptEnabled")
@@ -45,6 +68,8 @@ class BrowserController(private val context: Context) : BrowserHost {
     var dataVersion by mutableStateOf(0)
     var notice by mutableStateOf<String?>(null)
     var readerPage by mutableStateOf<ReaderPage?>(null)
+    var guardPrompt by mutableStateOf<GuardPrompt?>(null)
+    private val guardStates = HashMap<String, TabGuard>()
     private var container: FrameLayout? = null
     private var attached = false
     private var disposed = false
@@ -104,6 +129,8 @@ class BrowserController(private val context: Context) : BrowserHost {
         views.clear()
         pageUrls.clear()
         tabList.clear()
+        guardStates.clear()
+        guardPrompt = null
         container = null
         attached = false
         try {
@@ -129,7 +156,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         settings.allowUniversalAccessFromFileURLs = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.javaScriptCanOpenWindowsAutomatically = false
-        settings.setSupportMultipleWindows(false)
+        settings.setSupportMultipleWindows(true)
         settings.mediaPlaybackRequiresUserGesture = false
         val desktop = Prefs.desktopMode(app)
         settings.userAgentString = UserAgentChoice.resolve(desktop, Prefs.customUserAgent(app), defaultUa)
@@ -155,7 +182,10 @@ class BrowserController(private val context: Context) : BrowserHost {
                 onMedia = { raw -> onBridgeMedia(tab, raw) },
                 onReader = { raw -> onBridgeReader(raw) },
                 onSnapshot = { raw -> onBridgeSnapshot(tab, raw) },
-                onMeta = { raw -> onBridgeMeta(tab, raw) }
+                onMeta = { raw -> onBridgeMeta(tab, raw) },
+                onTap = { raw -> onBridgeTap(tab, raw) },
+                onPopup = { raw, gesture -> onBridgePopup(tab, raw, gesture) },
+                onMetaRefresh = { raw -> onBridgeMetaRefresh(tab, raw) }
             ),
             BRIDGE
         )
@@ -182,7 +212,48 @@ class BrowserController(private val context: Context) : BrowserHost {
                 isDialog: Boolean,
                 isUserGesture: Boolean,
                 resultMsg: Message?
-            ): Boolean = false
+            ): Boolean {
+                if (resultMsg == null) return false
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                val temp = WebView(app)
+                var handled = false
+                fun capture(url: String?) {
+                    if (handled || url.isNullOrBlank() || !BrowserUrl.isHttp(url)) return
+                    handled = true
+                    onMain { handlePopupRequest(tab, url, isUserGesture) }
+                    main.post {
+                        try {
+                            temp.stopLoading()
+                            temp.destroy()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+                temp.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
+                        capture(request?.url?.toString())
+                        return true
+                    }
+
+                    override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                        super.onPageStarted(v, url, favicon)
+                        capture(url)
+                    }
+                }
+                transport.webView = temp
+                resultMsg.sendToTarget()
+                main.postDelayed({
+                    if (!handled) {
+                        handled = true
+                        try {
+                            temp.stopLoading()
+                            temp.destroy()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }, 2500L)
+                return true
+            }
 
             override fun onGeolocationPermissionsShowPrompt(
                 origin: String?,
@@ -245,6 +316,8 @@ class BrowserController(private val context: Context) : BrowserHost {
             if (tab.url != url) {
                 tab.url = url
                 tab.blocked = 0
+                tab.blockedRedirects = 0
+                tab.blockedPopups = 0
                 tab.media = emptyList()
                 tab.progress = 0
                 tab.loading = true
@@ -283,6 +356,256 @@ class BrowserController(private val context: Context) : BrowserHost {
         onMain { tab.blocked += 1 }
     }
 
+    private fun guardState(tab: BrowserTab): TabGuard = guardStates.getOrPut(tab.id) { TabGuard() }
+
+    private fun recordHop(state: TabGuard, url: String, source: NavSource) {
+        val now = System.currentTimeMillis()
+        state.chain.addLast(ChainHop(url, source, now))
+        while (state.chain.isNotEmpty() && now - state.chain.first().time > 30_000L) state.chain.removeFirst()
+        if (state.chain.size > 12) state.chain.removeFirst()
+    }
+
+    private fun pendingSource(state: TabGuard, toUrl: String, now: Long): NavSource? {
+        val key = BrowserUrl.pageKey(toUrl)
+        var found: PendingNav? = null
+        val it = state.pending.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            if (now - p.time > 10_000L) {
+                it.remove()
+                continue
+            }
+            if (found == null && (BrowserUrl.pageKey(p.url) == key || p.url == toUrl)) {
+                found = p
+                it.remove()
+            }
+        }
+        return found?.source
+    }
+
+    private fun classifySource(tab: BrowserTab, toUrl: String, hasGesture: Boolean, now: Long, state: TabGuard): NavSource {
+        if (toUrl.startsWith("javascript:", ignoreCase = true)) return NavSource.JAVASCRIPT_URL
+        if (hasGesture) return NavSource.USER_TAP
+        val pending = pendingSource(state, toUrl, now)
+        if (pending != null) return pending
+        if (state.lastTapAt > 0 && now - state.lastTapAt <= 1200L &&
+            (state.lastTapUrl == toUrl || RedirectGuard.isSameSite(state.lastTapUrl, toUrl))
+        ) {
+            return NavSource.USER_TAP
+        }
+        return NavSource.HTTP_REDIRECT
+    }
+
+    override fun guardNavigation(tab: BrowserTab, toUrl: String, hasGesture: Boolean): Boolean {
+        val from = pageUrls[tab.id] ?: tab.url ?: ""
+        val state = guardState(tab)
+        val now = System.currentTimeMillis()
+        val source = classifySource(tab, toUrl, hasGesture, now, state)
+        val originalHost = BrowserUrl.hostOf(from)
+        val rule = if (originalHost.isNotEmpty()) {
+            GuardRules.decision(app, originalHost, GuardKind.REDIRECT, now)
+        } else {
+            null
+        }
+        val request = GuardRequest(
+            fromUrl = from,
+            toUrl = toUrl,
+            source = source,
+            userGesture = hasGesture,
+            mode = Prefs.guardMode(app),
+            kind = GuardKind.REDIRECT,
+            chain = state.chain.toList(),
+            now = now,
+            blockedHosts = hosts,
+            rule = rule,
+            isDownload = MediaClassifier.isDirectFile(toUrl, null)
+        )
+        val decision = RedirectGuard.decide(request)
+        when (decision.verdict) {
+            GuardVerdict.ALLOW -> {
+                recordHop(state, toUrl, source)
+                return false
+            }
+            GuardVerdict.ASK -> {
+                guardPrompt = GuardPrompt(
+                    tabId = tab.id,
+                    kind = GuardKind.REDIRECT,
+                    originalUrl = from,
+                    destUrl = toUrl,
+                    originalHost = decision.originalHost,
+                    destHost = decision.destHost,
+                    source = source,
+                    automatic = source != NavSource.USER_TAP
+                )
+                return true
+            }
+            GuardVerdict.BLOCK -> {
+                tab.blockedRedirects += 1
+                showNotice("Redirect blocked")
+                return true
+            }
+        }
+    }
+
+    private fun onBridgeTap(tab: BrowserTab, raw: String) {
+        val url = raw.trim()
+        if (url.isEmpty() || url.length > 2048) return
+        onMain {
+            val state = guardState(tab)
+            state.lastTapUrl = url
+            state.lastTapAt = System.currentTimeMillis()
+        }
+    }
+
+    private fun onBridgePopup(tab: BrowserTab, raw: String, gesture: Boolean) {
+        val url = raw.trim()
+        if (!BrowserUrl.isHttp(url)) return
+        onMain { handlePopupRequest(tab, url, gesture) }
+    }
+
+    private fun onBridgeMetaRefresh(tab: BrowserTab, raw: String) {
+        val url = raw.trim()
+        if (!BrowserUrl.isHttp(url)) return
+        onMain { handleMetaRefresh(tab, url) }
+    }
+
+    private fun handleMetaRefresh(tab: BrowserTab, url: String) {
+        val from = pageUrls[tab.id] ?: tab.url ?: ""
+        val now = System.currentTimeMillis()
+        val state = guardState(tab)
+        val rule = GuardRules.decision(app, BrowserUrl.hostOf(from), GuardKind.REDIRECT, now)
+        val request = GuardRequest(
+            fromUrl = from,
+            toUrl = url,
+            source = NavSource.META_REFRESH,
+            userGesture = false,
+            mode = Prefs.guardMode(app),
+            kind = GuardKind.REDIRECT,
+            chain = state.chain.toList(),
+            now = now,
+            blockedHosts = hosts,
+            rule = rule,
+            isDownload = MediaClassifier.isDirectFile(url, null)
+        )
+        val decision = RedirectGuard.decide(request)
+        when (decision.verdict) {
+            GuardVerdict.ALLOW -> {
+                recordHop(state, url, NavSource.META_REFRESH)
+                navigateTo(tab, url)
+            }
+            GuardVerdict.ASK -> {
+                guardPrompt = GuardPrompt(
+                    tabId = tab.id,
+                    kind = GuardKind.REDIRECT,
+                    originalUrl = from,
+                    destUrl = url,
+                    originalHost = decision.originalHost,
+                    destHost = decision.destHost,
+                    source = NavSource.META_REFRESH,
+                    automatic = true
+                )
+            }
+            GuardVerdict.BLOCK -> {
+                tab.blockedRedirects += 1
+                showNotice("Redirect blocked")
+            }
+        }
+    }
+
+    private fun handlePopupRequest(tab: BrowserTab, url: String, userGesture: Boolean) {
+        val from = pageUrls[tab.id] ?: tab.url ?: ""
+        val now = System.currentTimeMillis()
+        val state = guardState(tab)
+        val rule = GuardRules.decision(app, BrowserUrl.hostOf(from), GuardKind.POPUP, now)
+        val request = GuardRequest(
+            fromUrl = from,
+            toUrl = url,
+            source = NavSource.SCRIPT_WINDOW_OPEN,
+            userGesture = userGesture,
+            mode = Prefs.guardMode(app),
+            kind = GuardKind.POPUP,
+            chain = state.chain.toList(),
+            now = now,
+            blockedHosts = hosts,
+            rule = rule,
+            isDownload = false
+        )
+        val decision = RedirectGuard.decide(request)
+        when (decision.verdict) {
+            GuardVerdict.ALLOW -> newTab(tab.isPrivate, url)
+            GuardVerdict.ASK -> {
+                guardPrompt = GuardPrompt(
+                    tabId = tab.id,
+                    kind = GuardKind.POPUP,
+                    originalUrl = from,
+                    destUrl = url,
+                    originalHost = decision.originalHost,
+                    destHost = decision.destHost,
+                    source = NavSource.SCRIPT_WINDOW_OPEN,
+                    automatic = !userGesture
+                )
+            }
+            GuardVerdict.BLOCK -> {
+                tab.blockedPopups += 1
+                showNotice("Pop-up blocked")
+            }
+        }
+    }
+
+    fun allowGuardPrompt(openInCurrent: Boolean, remember: Boolean) {
+        val p = guardPrompt ?: return
+        guardPrompt = null
+        if (remember) GuardRules.set(app, p.originalHost, p.kind, GuardRuleAction.ALLOW, true)
+        val tab = tabList.firstOrNull { it.id == p.tabId } ?: activeTab() ?: return
+        recordHop(guardState(tab), p.destUrl, p.source)
+        if (openInCurrent) navigateTo(tab, p.destUrl) else newTab(tab.isPrivate, p.destUrl)
+        dataVersion += 1
+    }
+
+    fun blockGuardPrompt(remember: Boolean) {
+        val p = guardPrompt ?: return
+        guardPrompt = null
+        if (remember) GuardRules.set(app, p.originalHost, p.kind, GuardRuleAction.BLOCK, true)
+        val tab = tabList.firstOrNull { it.id == p.tabId }
+        if (tab != null) {
+            if (p.kind == GuardKind.POPUP) tab.blockedPopups += 1 else tab.blockedRedirects += 1
+        }
+        showNotice(if (p.kind == GuardKind.POPUP) "Pop-up blocked" else "Redirect blocked")
+        dataVersion += 1
+    }
+
+    fun dismissGuardPrompt() {
+        blockGuardPrompt(false)
+    }
+
+    fun setGuardMode(mode: GuardMode) {
+        Prefs.setGuardMode(app, mode)
+        dataVersion += 1
+        showNotice("Redirect protection: " + mode.label)
+    }
+
+    fun setSiteGuardRule(host: String, kind: GuardKind, action: GuardRuleAction, permanent: Boolean) {
+        if (host.isBlank()) return
+        GuardRules.set(app, host, kind, action, permanent)
+        dataVersion += 1
+        val kindLabel = if (kind == GuardKind.POPUP) "Pop-up" else "Redirect"
+        val actionLabel = if (action == GuardRuleAction.BLOCK) "blocked" else "allowed"
+        showNotice("$kindLabel $actionLabel for $host")
+    }
+
+    fun resetSiteGuardRules(host: String) {
+        if (host.isBlank()) return
+        GuardRules.resetSite(app, host)
+        dataVersion += 1
+        showNotice("Rules reset for $host")
+    }
+
+    fun resetAllGuardRules() {
+        GuardRules.resetAll(app)
+        dataVersion += 1
+        showNotice("All redirect and pop-up rules reset")
+    }
+
     override fun onMediaFound(tab: BrowserTab, item: MediaItem, pageUrl: String) {
         if (pageUrl.isNotBlank()) SniffStore.record(pageUrl, item)
         try {
@@ -299,8 +622,9 @@ class BrowserController(private val context: Context) : BrowserHost {
         val page = pageUrls[tab.id] ?: tab.url ?: ""
         val shieldOn = Prefs.isShieldOn(app, BrowserUrl.hostOf(page))
         val noise = Prefs.fingerprintNoise(app)
+        val mode = Prefs.guardMode(app).name
         try {
-            web.evaluateJavascript(BrowserScripts.pageScript(shieldOn, noise), null)
+            web.evaluateJavascript(BrowserScripts.pageScript(shieldOn, noise, mode), null)
         } catch (_: Throwable) {
         }
     }
@@ -553,6 +877,8 @@ class BrowserController(private val context: Context) : BrowserHost {
         tabList.removeAt(index)
         views.remove(id)?.let { destroyView(it) }
         pageUrls.remove(id)
+        guardStates.remove(id)
+        if (guardPrompt?.tabId == id) guardPrompt = null
         if (tabList.isEmpty()) {
             val tab = BrowserTab(UUID.randomUUID().toString(), false, null)
             tabList.add(tab)
@@ -581,9 +907,12 @@ class BrowserController(private val context: Context) : BrowserHost {
             return
         }
         pageUrls[tab.id] = url
+        recordHop(guardState(tab), url, NavSource.USER_TAP)
         tab.url = url
         tab.title = ""
         tab.blocked = 0
+        tab.blockedRedirects = 0
+        tab.blockedPopups = 0
         tab.media = emptyList()
         tab.loading = true
         val web = ensureView(tab)

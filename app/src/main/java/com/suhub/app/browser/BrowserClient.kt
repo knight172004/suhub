@@ -15,6 +15,7 @@ interface BrowserHost {
     val hostRules: Set<String>
     fun pageUrlOf(tab: BrowserTab): String
     fun setPageUrl(tab: BrowserTab, url: String)
+    fun guardNavigation(tab: BrowserTab, toUrl: String, hasGesture: Boolean): Boolean
     fun onPageStartedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onVisited(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
@@ -26,7 +27,7 @@ interface BrowserHost {
     fun applySiteSettings(web: WebView?, url: String?)
 }
 
-/** Network level blocking, media sniffing, direct file interception and navigation hooks. */
+/** Network level blocking, media sniffing, direct file interception and guarded navigation hooks. */
 class BrowserClient(private val host: BrowserHost) : WebViewClient() {
 
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
@@ -89,13 +90,19 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         val url = request?.url?.toString() ?: return false
-        if (!BrowserUrl.isHttp(url)) return true
         val tab = activeTab
+        val gesture = request?.hasGesture() == true
+        if (url.startsWith("javascript:", ignoreCase = true)) {
+            if (tab != null && host.guardNavigation(tab, url, gesture)) return true
+            return false
+        }
+        if (!BrowserUrl.isHttp(url)) return true
         if (tab != null && MediaClassifier.isDirectFile(url, null)) {
             host.fileLink(tab, url, view?.settings?.userAgentString ?: "", null, null, 0L)
             return true
         }
         if (tab != null) {
+            if (host.guardNavigation(tab, url, gesture)) return true
             host.setPageUrl(tab, url)
             host.applySiteSettings(view, url)
         }

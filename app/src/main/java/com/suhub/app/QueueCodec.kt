@@ -67,7 +67,7 @@ object QueueCodec {
                 } catch (_: Throwable) {
                     TaskStatus.QUEUED
                 }
-                val formatId = o.optString("formatId", "").ifEmpty { null }
+                val formatId = if (o.isNull("formatId")) null else o.optString("formatId", "").ifEmpty { null }
                 val error = if (o.isNull("error")) null else o.optString("error", "").ifEmpty { null }
                 val fileUri = if (o.isNull("fileUri")) null else o.optString("fileUri", "").ifEmpty { null }
                 tasks.add(

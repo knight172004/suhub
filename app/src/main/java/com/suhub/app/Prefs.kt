@@ -1,6 +1,7 @@
 package com.suhub.app
 
 import android.content.Context
+import com.suhub.app.browser.GuardMode
 import com.suhub.app.browser.SearchEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +37,7 @@ object Prefs {
     private const val KEY_RELIABLE_BG = "reliable_background"
     private const val KEY_REDUCE_MOTION = "reduce_motion"
     private const val KEY_PRIVACY_AUTO_CLEAN = "privacy_auto_clean"
+    private const val KEY_GUARD_MODE = "guard_mode"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -175,6 +177,19 @@ object Prefs {
 
     fun setBrowserDetect(context: Context, value: Boolean) {
         store(context).edit().putBoolean(KEY_DETECT, value).apply()
+    }
+
+    fun guardMode(context: Context): GuardMode {
+        val raw = store(context).getString(KEY_GUARD_MODE, GuardMode.ASK.name) ?: GuardMode.ASK.name
+        return try {
+            GuardMode.valueOf(raw)
+        } catch (_: Throwable) {
+            GuardMode.ASK
+        }
+    }
+
+    fun setGuardMode(context: Context, mode: GuardMode) {
+        store(context).edit().putString(KEY_GUARD_MODE, mode.name).apply()
     }
 
     fun equalizerEnabled(context: Context): Boolean =
