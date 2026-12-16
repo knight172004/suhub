@@ -1,0 +1,34 @@
+package com.suhub.app
+
+enum class Mode { VIDEO, AUDIO }
+
+enum class TaskStatus { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
+
+/** One download in the central queue. */
+data class Task(
+    val id: String,
+    val url: String,
+    val mode: Mode,
+    val formatId: String? = null,
+    val title: String = "",
+    val playlistIndex: Int = 0,
+    val status: TaskStatus = TaskStatus.QUEUED,
+    val progress: Float = 0f,
+    val speed: String = "",
+    val eta: Long = -1L,
+    val error: String? = null,
+    val fileUri: String? = null,
+    val fileName: String = "",
+    val sizeBytes: Long = 0L
+)
+
+/** What a link looks like before anything is downloaded. */
+data class Preview(
+    val url: String,
+    val title: String,
+    val channel: String,
+    val durationSec: Long,
+    val sizeBytes: Long,
+    val thumbUrl: String?,
+    val bestFormatId: String? = null
+)

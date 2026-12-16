@@ -1,0 +1,84 @@
+package com.suhub.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Pure JSON encode/decode for the persisted queue (testable on the JVM with org.json). */
+object QueueCodec {
+
+    fun encode(state: QueueState): String {
+        val root = JSONObject()
+        root.put("paused", state.paused)
+        val arr = JSONArray()
+        state.tasks.forEach { task ->
+            val o = JSONObject()
+            o.put("id", task.id)
+            o.put("url", task.url)
+            o.put("mode", task.mode.name)
+            if (task.formatId != null) o.put("formatId", task.formatId) else o.put("formatId", JSONObject.NULL)
+            o.put("title", task.title)
+            o.put("playlistIndex", task.playlistIndex)
+            o.put("status", task.status.name)
+            o.put("progress", task.progress.toDouble())
+            o.put("speed", task.speed)
+            o.put("eta", task.eta)
+            if (task.error != null) o.put("error", task.error) else o.put("error", JSONObject.NULL)
+            if (task.fileUri != null) o.put("fileUri", task.fileUri) else o.put("fileUri", JSONObject.NULL)
+            o.put("fileName", task.fileName)
+            o.put("sizeBytes", task.sizeBytes)
+            arr.put(o)
+        }
+        root.put("tasks", arr)
+        return root.toString()
+    }
+
+    fun decode(raw: String?): QueueState {
+        if (raw.isNullOrBlank()) return QueueState()
+        return try {
+            val root = JSONObject(raw)
+            val paused = root.optBoolean("paused", false)
+            val arr = root.optJSONArray("tasks") ?: JSONArray()
+            val tasks = ArrayList<Task>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "")
+                val url = o.optString("url", "")
+                if (id.isEmpty() || url.isEmpty()) continue
+                val mode = try {
+                    Mode.valueOf(o.optString("mode", "VIDEO"))
+                } catch (_: Throwable) {
+                    Mode.VIDEO
+                }
+                val status = try {
+                    TaskStatus.valueOf(o.optString("status", "QUEUED"))
+                } catch (_: Throwable) {
+                    TaskStatus.QUEUED
+                }
+                val formatId = o.optString("formatId", "").ifEmpty { null }
+                val error = if (o.isNull("error")) null else o.optString("error", "").ifEmpty { null }
+                val fileUri = if (o.isNull("fileUri")) null else o.optString("fileUri", "").ifEmpty { null }
+                tasks.add(
+                    Task(
+                        id = id,
+                        url = url,
+                        mode = mode,
+                        formatId = formatId,
+                        title = o.optString("title", ""),
+                        playlistIndex = o.optInt("playlistIndex", 0),
+                        status = status,
+                        progress = o.optDouble("progress", 0.0).toFloat().coerceIn(0f, 1f),
+                        speed = o.optString("speed", ""),
+                        eta = o.optLong("eta", -1L),
+                        error = error,
+                        fileUri = fileUri,
+                        fileName = o.optString("fileName", ""),
+                        sizeBytes = o.optLong("sizeBytes", 0L)
+                    )
+                )
+            }
+            QueueState(tasks = tasks, paused = paused)
+        } catch (_: Throwable) {
+            QueueState()
+        }
+    }
+}
