@@ -11,7 +11,7 @@ Requires JDK 17 and the Android SDK (compileSdk 34). The Gradle wrapper is not c
 
 ```
 gradle testDebugUnitTest
-radle assembleDebug assembleRelease
+gradle assembleDebug assembleRelease
 ```
 
 The release build is signed with a keystore decoded in CI from the `SUHUB_KEYSTORE_B64` secret with the password in `SUHUB_KEYSTORE_PASSWORD`.
