@@ -196,7 +196,7 @@ class BrowserController(private val context: Context) : BrowserHost {
             tab.loading = false
             tab.progress = 100
             if (!tab.isPrivate) {
-                BrowserStore.addHistory(app, url, tab.title)
+            BrowserStore.addHistory(app, url, tab.title)
                 dataVersion += 1
             }
             saveSession()
@@ -254,20 +254,20 @@ class BrowserController(private val context: Context) : BrowserHost {
             app,
             tab,
             url,
-            userAgent.ifBlank { uaOf(tab) },
+            userAgent.ifBllank { uaOf(tab) },
             disposition,
             mime,
             length
-        ) { msg -> setNotice(msg) }
+        ) { msg -> showNotice(msg) }
     }
 
     fun downloadMedia(tab: BrowserTab, item: MediaItem) {
-        BrowserDownloads.media(app, tab, item, uaOf(tab)) { msg -> setNotice(msg) }
+        BrowserDownloads.media(app, tab, item, uaOf(tab)) { msg -> showNotice(msg) }
     }
 
     fun newTab(isPrivate: Boolean, url: String? = null): BrowserTab? {
         if (tabList.size >= BrowserStore.MAX_TABS) {
-            setNotice("Eight tabs at most")
+            showNotice("Eight tabs at most")
             return null
         }
         val tab = BrowserTab(UUID.randomUUID().toString(), isPrivate, url)
@@ -391,7 +391,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         val wasOn = Prefs.isShieldOn(app, host)
         Prefs.setShieldDisabled(app, host, wasOn)
         dataVersion += 1
-        setNotice(if (wasOn) "Shield off for " + host else "Shield on for " + host)
+        showNotice(if (wasOn) "Shield off for " + host else "Shield on for " + host)
         if (tab.url != null) reload(tab)
     }
 
@@ -401,13 +401,13 @@ class BrowserController(private val context: Context) : BrowserHost {
         if (!BrowserUrl.isHttp(url)) return
         val added = BrowserStore.toggleBookmark(app, url, tab.title)
         dataVersion += 1
-        setNotice(if (added) "Bookmark added" else "Bookmark removed")
+        showNotice(if (added) "Bookmark added" else "Bookmark removed")
     }
 
     fun removeBookmark(url: String) {
         BrowserStore.removeBookmark(app, url)
         dataVersion += 1
-        setNotice("Bookmark removed")
+        showNotice("Bookmark removed")
     }
 
     fun removeHistory(url: String) {
@@ -420,7 +420,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         dataVersion += 1
     }
 
-    fun setNotice(text: String) {
+    fun showNotice(text: String) {
         notice = text
     }
 
