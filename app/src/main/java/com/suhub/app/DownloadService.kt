@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.suhub.app.browser.HeaderScope
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
@@ -26,7 +27,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Runs downloads in the background with two lanes, a persistent notification, pause/resume of
@@ -40,6 +43,7 @@ class DownloadService : Service() {
     private var loop: Job? = null
 
     private val running: MutableSet<String> = Collections.synchronizedSet(mutableSetOf<String>())
+    private val connections = ConcurrentHashMap<String, HttpURLConnection>()
 
     private var lastNotifyAt = 0L
     private var lastEmitAt = 0L
@@ -60,6 +64,10 @@ class DownloadService : Service() {
                 if (running.contains(id)) {
                     try {
                         YoutubeDL.getInstance().destroyProcessById(id)
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        connections.remove(id)?.disconnect()
                     } catch (_: Throwable) {
                     }
                 }
@@ -156,12 +164,22 @@ class DownloadService : Service() {
             }
             notifyProgress(task.title, 0, "")
 
+            if (task.direct) {
+                DirectDownloader.download(this, task, tempDir, connections) { title, percent, speed ->
+                    notifyProgress(title, percent, speed)
+                }
+                return
+            }
+
             val request = YoutubeDLRequest(task.url)
             request.addOption("--no-mtime")
             request.addOption("--no-playlist")
             request.addOption("--retries", "3")
             request.addOption("--fragment-retries", "3")
-            request.addOption("--user-agent", PreviewReader.USER_AGENT)
+            request.addOption("--user-agent", task.userAgent.ifBlank { PreviewReader.USER_AGENT })
+            if (task.referer.isNotBlank()) request.addOption("--referer", task.referer)
+            val pageCookie = HeaderScope.cookieFor(task.cookieHost, task.url, task.cookie)
+            if (pageCookie.isNotBlank()) request.addOption("--add-header", "Cookie: " + pageCookie)
             request.addOption("-o", File(tempDir, "%(title).120B.%(ext)s").absolutePath)
 
             when (task.mode) {
