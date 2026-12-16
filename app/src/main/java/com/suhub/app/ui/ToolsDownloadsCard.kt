@@ -1,5 +1,8 @@
 package com.suhub.app.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -12,13 +15,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +43,8 @@ import com.suhub.app.LinkImport
 import com.suhub.app.Mode
 import com.suhub.app.Prefs
 import com.suhub.app.Queue
+import com.suhub.app.ScheduleAlarm
+import com.suhub.app.ScheduleTime
 import com.suhub.app.SpeedLimit
 import com.suhub.app.Task
 import com.suhub.app.Tokens
@@ -156,6 +166,7 @@ fun DownloadToolsCard() {
                 }
             )
         }
+        ScheduleStartRow()
         Spacer(Modifier.height(Tokens.Space8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -177,3 +188,93 @@ fun DownloadToolsCard() {
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScheduleStartRow() {
+    val context = LocalContext.current
+    var minutes by remember { mutableStateOf(Prefs.scheduleMinutes(context)) }
+    var picker by remember { mutableStateOf(false) }
+    var exactOk by remember { mutableStateOf(ScheduleAlarm.canExact(context)) }
+
+    Box {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(Tokens.Row.dp)
+                .clickable {
+                    exactOk = ScheduleAlarm.canExact(context)
+                    picker = true
+                }
+        ) {
+            Text("Scheduled start", modifier = Modifier.weight(1f))
+            Text(
+                text = if (minutes < 0) "Off" else ScheduleTime.label(minutes),
+                color = MaterialTheme.colorScheme.primary
+            )
+            Icon(
+                imageVector = Icons.Filled.ArrowDropDown,
+                contentDescription = "Scheduled start",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        }
+        if (picker) {
+            val start = if (minutes < 0) DEFAULT_SCHEDULE_MINUTES else minutes
+            val state = rememberTimePickerState(
+                initialHour = start / 60,
+                initialMinute = start % 60,
+                is24Hour = true
+            )
+            AlertDialog(
+                onDismissRequest = { picker = false },
+                title = { Text("Scheduled start") },
+                text = { TimePicker(state = state) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val chosen = state.hour * 60 + state.minute
+                        minutes = chosen
+                        Prefs.setScheduleMinutes(context, chosen)
+                        ScheduleAlarm.arm(context)
+                        exactOk = ScheduleAlarm.canExact(context)
+                        picker = false
+                    }) { Text("Set") }
+                },
+                dismissButton = {
+                    Row {
+                        if (minutes >= 0) {
+                            TextButton(onClick = {
+                                minutes = ScheduleTime.OFF
+                                Prefs.setScheduleMinutes(context, ScheduleTime.OFF)
+                                ScheduleAlarm.arm(context)
+                                picker = false
+                            }) { Text("Turn off") }
+                        }
+                        TextButton(onClick = { picker = false }) { Text("Cancel") }
+                    }
+                }
+            )
+        }
+    }
+    if (minutes >= 0 && !exactOk) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Allow exact alarms so it starts on time",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = {
+                try {
+                    context.startActivity(
+                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + context.packageName))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Throwable) {
+                }
+            }) { Text("Allow") }
+        }
+    }
+}
+
+private const val DEFAULT_SCHEDULE_MINUTES = 120

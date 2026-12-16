@@ -16,6 +16,7 @@ object Prefs {
     private const val KEY_SUB_LANGS = "subtitle_langs"
     private const val KEY_SUB_EMBED = "subtitle_embed"
     private const val KEY_AUDIO_CONTAINER = "audio_container"
+    private const val KEY_SCHEDULE = "scheduled_start_minutes"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -86,6 +87,16 @@ object Prefs {
 
     fun setAudioContainer(context: Context, container: String) {
         store(context).edit().putString(KEY_AUDIO_CONTAINER, container).apply()
+    }
+
+    /** Minutes after midnight the queue should start on its own, or -1 when the schedule is off. */
+    fun scheduleMinutes(context: Context): Int = store(context).getInt(KEY_SCHEDULE, ScheduleTime.OFF)
+
+    fun scheduleEnabled(context: Context): Boolean = scheduleMinutes(context) >= 0
+
+    fun setScheduleMinutes(context: Context, minutes: Int) {
+        val clean = if (minutes < 0) ScheduleTime.OFF else minutes % 1440
+        store(context).edit().putInt(KEY_SCHEDULE, clean).apply()
     }
 }
 

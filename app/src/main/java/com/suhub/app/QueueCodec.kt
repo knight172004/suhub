@@ -34,6 +34,8 @@ object QueueCodec {
             if (task.fallbackUrl != null) o.put("fallbackUrl", task.fallbackUrl) else o.put("fallbackUrl", JSONObject.NULL)
             o.put("audioContainer", task.audioContainer)
             o.put("quality", task.quality)
+            o.put("sourceHash", task.sourceHash)
+            o.put("checksum", task.checksum)
             o.put("createdAt", task.createdAt)
             o.put("finishedAt", task.finishedAt)
             arr.put(o)
@@ -91,6 +93,8 @@ object QueueCodec {
                         fallbackUrl = if (o.isNull("fallbackUrl")) null else o.optString("fallbackUrl", "").ifEmpty { null },
                         audioContainer = o.optString("audioContainer", "mp3").ifBlank { "mp3" },
                         quality = o.optString("quality", ""),
+                        sourceHash = o.optString("sourceHash", ""),
+                        checksum = o.optString("checksum", ""),
                         createdAt = o.optLong("createdAt", 0L),
                         finishedAt = o.optLong("finishedAt", 0L)
                     )

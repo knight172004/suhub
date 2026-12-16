@@ -28,6 +28,8 @@ Suhub is an Android video and audio downloader built on yt-dlp and ffmpeg, with 
 - Files saved to Movies/Suhub, Music/Suhub or Download/Suhub, using MediaStore on Android 10 and above
 - Temporary files removed after every finished, failed or cancelled download
 - Export the active queue links to a text file and import links from one
+- Scheduled start: pick a time and the queue starts on its own if it has waiting tasks, with a Scheduled for HH:MM line on the Downloads tab
+- Checksum check when the source gave a hash for the exact file (a digest header on a direct download or a hash on the yt-dlp format of a single file); the row is marked Checksum verified, and a mismatch fails the row
 - Download history kept separately from the queue and shown in Tools
 
 ### Browser
@@ -93,7 +95,8 @@ app/src/main/java/com/suhub/app/
   Prefs.kt               settings storage
   Files.kt               saving to MediaStore, sizes, temp files
   HistoryStore.kt, LinkImport.kt, Library.kt, Net.kt, Positions.kt,
-  Renames.kt, SpeedLimit.kt, Thumbs.kt, Urls.kt, Tokens.kt
+  Renames.kt, SpeedLimit.kt, Thumbs.kt, Urls.kt, Tokens.kt,
+  Checksum.kt, Schedule.kt, ScheduleReceiver.kt
   browser/
     BrowserController.kt, BrowserClient.kt, BrowserTab.kt, BrowserBridge.kt
     BrowserStore.kt, BrowserUrl.kt, BrowserScripts.kt, BrowserDownloads.kt
@@ -120,4 +123,4 @@ Screenshots will be added in a later update.
 
 ## License
 
-Suhub is licensed under the GNU General Public License v3.0.
+Suhub is licensed under the [GNU General Public License v3.0](LICENSE).

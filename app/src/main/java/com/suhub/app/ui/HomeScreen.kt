@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.suhub.app.Checksum
 import com.suhub.app.DownloadService
 import com.suhub.app.Engine
 import com.suhub.app.EngineState
@@ -266,6 +267,16 @@ fun HomeScreen() {
                 } else {
                     error = null
                     val sniffed = SniffStore.bestFallback(clean)
+                    val picked = activeFormat
+                    // Only a single combined file comes out byte for byte as the source served it;
+                    // merging, converting or embedding subtitles rewrites the file, so no check there.
+                    val plainSingle = mode == Mode.VIDEO && picked != null && picked.hasVideo && picked.hasAudio &&
+                        !(subLangs.isNotEmpty() && Prefs.subtitleEmbed(context))
+                    val sourceHash = if (plainSingle) {
+                        Checksum.formatHash(picked?.sha256, picked?.md5)?.let { Checksum.encode(it) } ?: ""
+                    } else {
+                        ""
+                    }
                     val task = Task(
                         id = UUID.randomUUID().toString(),
                         url = clean,
@@ -276,7 +287,8 @@ fun HomeScreen() {
                         referer = if (sniffed != null) clean else "",
                         fallbackUrl = sniffed?.url,
                         audioContainer = audioContainer,
-                        quality = activeFormat?.qualityLabel ?: ""
+                        quality = activeFormat?.qualityLabel ?: "",
+                        sourceHash = sourceHash
                     )
                     Queue.add(task)
                     DownloadService.start(app)

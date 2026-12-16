@@ -7,5 +7,6 @@ class SuhubApp : Application() {
         super.onCreate()
         Queue.init(this)
         Engine.prepare(this)
+        ScheduleAlarm.arm(this)
     }
 }

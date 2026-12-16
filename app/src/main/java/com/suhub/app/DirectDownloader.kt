@@ -39,6 +39,13 @@ object DirectDownloader {
 
             val code = opened.responseCode
             if (code !in 200..299) throw IOException("HTTP $code")
+            val sourceHash = Checksum.fromHeaders(
+                opened.getHeaderField("Content-MD5"),
+                opened.getHeaderField("Repr-Digest"),
+                opened.getHeaderField("Digest"),
+                opened.getHeaderField("x-goog-hash")
+            )
+            val digest = sourceHash?.let { Checksum.newDigest(it.algo) }
             val outFile = File(tempDir, "direct.tmp")
             val total = opened.contentLengthLong
             val startedAt = System.currentTimeMillis()
@@ -54,6 +61,7 @@ object DirectDownloader {
                         val read = input.read(buf)
                         if (read <= 0) break
                         output.write(buf, 0, read)
+                        digest?.update(buf, 0, read)
                         downloaded += read
                         val now = System.currentTimeMillis()
                         if (limitBytes > 0L) {
@@ -86,6 +94,17 @@ object DirectDownloader {
                 Queue.cancel(task.id)
                 return
             }
+            var verified = ""
+            if (sourceHash != null && digest != null) {
+                val actual = Checksum.hex(digest.digest())
+                if (!Checksum.matches(sourceHash, actual)) {
+                    Queue.update(task.id) {
+                        it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = Checksum.MISMATCH)
+                    }
+                    return
+                }
+                verified = Checksum.RESULT_OK
+            }
             val disposition = opened.getHeaderField("Content-Disposition")
             val finalUrl = opened.url?.toString() ?: task.url
             val name = Files.safeName(MediaClassifier.fileName(disposition, finalUrl))
@@ -103,6 +122,7 @@ object DirectDownloader {
                     fileName = saved.name,
                     sizeBytes = saved.size,
                     error = null,
+                    checksum = verified,
                     finishedAt = finishedAt
                 )
             }

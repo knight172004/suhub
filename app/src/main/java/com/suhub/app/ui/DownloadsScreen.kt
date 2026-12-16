@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.suhub.app.Checksum
 import com.suhub.app.DownloadService
 import com.suhub.app.Files
 import com.suhub.app.Format
@@ -40,6 +41,7 @@ import com.suhub.app.Library
 import com.suhub.app.Net
 import com.suhub.app.Prefs
 import com.suhub.app.Queue
+import com.suhub.app.ScheduleTime
 import com.suhub.app.Task
 import com.suhub.app.TaskStatus
 import com.suhub.app.Tokens
@@ -56,6 +58,12 @@ fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
     val waitingWifi = Prefs.wifiOnly(context) &&
         !Net.isWifi(context) &&
         state.tasks.any { it.status == TaskStatus.QUEUED }
+    val scheduleMinutes = Prefs.scheduleMinutes(context)
+    val scheduledLine = if (scheduleMinutes >= 0 && state.tasks.any { it.status == TaskStatus.QUEUED }) {
+        ScheduleTime.line(scheduleMinutes)
+    } else {
+        ""
+    }
 
     Column(
         modifier = Modifier
@@ -84,6 +92,15 @@ fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
         if (waitingWifi) {
             Text(
                 text = "Waiting for Wi-Fi",
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(Tokens.Space8.dp))
+        }
+
+        if (scheduledLine.isNotEmpty()) {
+            Text(
+                text = scheduledLine,
                 color = MaterialTheme.colorScheme.primary,
                 fontSize = 13.sp
             )
@@ -245,6 +262,14 @@ private fun DoneRow(task: Task, onPlay: (() -> Unit)?) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (task.checksum == Checksum.RESULT_OK) {
+                Spacer(Modifier.height(Tokens.Space4.dp))
+                Text(
+                    text = "Checksum verified",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp
+                )
+            }
             Spacer(Modifier.height(Tokens.Space8.dp))
             Row(
                 horizontalArrangement = Arrangement.End,

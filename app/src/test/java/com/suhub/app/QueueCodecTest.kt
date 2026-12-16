@@ -50,6 +50,20 @@ class QueueCodecTest {
     }
 
     @Test
+    fun roundTripKeepsChecksumFields() {
+        val task = Task(
+            id = "t3",
+            url = "https://example.com/x",
+            mode = Mode.VIDEO,
+            sourceHash = "sha256:" + "a".repeat(64),
+            checksum = Checksum.RESULT_OK
+        )
+        val restored = QueueCodec.decode(QueueCodec.encode(QueueState(tasks = listOf(task))))
+        assertEquals(task, restored.tasks[0])
+        assertEquals(Checksum.RESULT_OK, restored.tasks[0].checksum)
+    }
+
+    @Test
     fun decodeGarbageReturnsEmptyState() {
         assertEquals(QueueState(), QueueCodec.decode("not json"))
         assertEquals(QueueState(), QueueCodec.decode(null))

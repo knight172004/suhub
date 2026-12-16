@@ -14,7 +14,9 @@ data class FormatOption(
     val bitrateKbps: Int = 0,
     val sizeBytes: Long = 0L,
     val hasVideo: Boolean = false,
-    val hasAudio: Boolean = false
+    val hasAudio: Boolean = false,
+    val sha256: String = "",
+    val md5: String = ""
 ) {
     /** What yt-dlp is asked for. A video-only format is merged with the best audio. */
     val selector: String
@@ -75,6 +77,15 @@ object MediaFormats {
                 else -> 0
             }
             val size = sizeOf(f)
+            val hashes = f.optJSONObject("hashes")
+            val sha256 = Checksum.cleanHex(
+                f.optString("sha256", "").ifBlank { hashes?.optString("sha256", "") ?: "" },
+                64
+            )
+            val md5 = Checksum.cleanHex(
+                f.optString("md5", "").ifBlank { hashes?.optString("md5", "") ?: "" },
+                32
+            )
             val kind = if (hasVideo) FormatKind.VIDEO else FormatKind.AUDIO
             out.add(
                 FormatOption(
@@ -85,7 +96,9 @@ object MediaFormats {
                     bitrateKbps = bitrate,
                     sizeBytes = size,
                     hasVideo = hasVideo,
-                    hasAudio = hasAudio
+                    hasAudio = hasAudio,
+                    sha256 = sha256,
+                    md5 = md5
                 )
             )
         }

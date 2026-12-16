@@ -291,6 +291,20 @@ class DownloadService : Service() {
             YoutubeDL.getInstance().execute(request, task.id, callback)
 
             val output = pickOutput(tempDir) ?: throw IOException("No output file was produced")
+            val expected = Checksum.decode(task.sourceHash)
+            var verified = ""
+            if (expected != null) {
+                val actual = Checksum.fileHex(output, expected.algo)
+                if (actual != null) {
+                    if (!Checksum.matches(expected, actual)) {
+                        Queue.update(task.id) {
+                            it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = Checksum.MISMATCH)
+                        }
+                        return
+                    }
+                    verified = Checksum.RESULT_OK
+                }
+            }
             val saved = Files.export(this, output, output.name, task.mode == Mode.AUDIO)
             if (sidecarSubs) {
                 try {
@@ -313,6 +327,7 @@ class DownloadService : Service() {
                     fileName = saved.name,
                     sizeBytes = saved.size,
                     error = null,
+                    checksum = verified,
                     finishedAt = finishedAt
                 )
             }

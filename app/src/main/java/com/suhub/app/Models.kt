@@ -28,6 +28,10 @@ data class Task(
     val fallbackUrl: String? = null,
     val audioContainer: String = "mp3",
     val quality: String = "",
+    /** The source's own hash for this exact file ("sha256:<hex>" or "md5:<hex>"), empty when none was given. */
+    val sourceHash: String = "",
+    /** Empty when no check ran, "ok" when the file matched its source hash. */
+    val checksum: String = "",
     val createdAt: Long = 0L,
     val finishedAt: Long = 0L
 )
