@@ -1,0 +1,60 @@
+package com.suhub.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class QueueCodecTest {
+
+    @Test
+    fun roundTripKeepsEveryField() {
+        val state = QueueState(
+            paused = true,
+            tasks = listOf(
+                Task(
+                    id = "t1",
+                    url = "https://example.com/v",
+                    mode = Mode.AUDIO,
+                    formatId = "140",
+                    title = "A song",
+                    playlistIndex = 3,
+                    status = TaskStatus.FAILED,
+                    progress = 0.42f,
+                    speed = "1.2MiB/s",
+                    eta = 90,
+                    error = "network",
+                    fileUri = null,
+                    fileName = "",
+                    sizeBytes = 12345
+                ),
+                Task(
+                    id = "t2",
+                    url = "https://example.com/w",
+                    mode = Mode.VIDEO,
+                    status = TaskStatus.DONE,
+                    progress = 1f,
+                    fileUri = "content://media/external/video/media/1",
+                    fileName = "w.mp4",
+                    sizeBytes = 999
+                )
+            )
+        )
+        val restored = QueueCodec.decode(QueueCodec.encode(state))
+        assertEquals(state, restored)
+    }
+
+    @Test
+    fun decodeGarbageReturnsEmptyState() {
+        assertEquals(QueueState(), QueueCodec.decode("not json"))
+        assertEquals(QueueState(), QueueCodec.decode(null))
+        assertEquals(QueueState(), QueueCodec.decode(""))
+    }
+
+    @Test
+    fun decodeSkipsEntriesWithoutIdOrUrl() {
+        val raw = """{"paused":false,"tasks":[{"id":"","url":"https://a"},{"id":"b","url":""},{"id":"c","url":"https://c","mode":"VIDEO","status":"QUEUED"}]}"""
+        val state = QueueCodec.decode(raw)
+        assertEquals(listOf("c"), state.tasks.map { it.id })
+        assertNull(state.tasks[0].formatId)
+    }
+}
