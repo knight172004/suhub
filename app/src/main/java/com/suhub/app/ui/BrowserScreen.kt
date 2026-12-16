@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.suhub.app.Prefs
 import com.suhub.app.Tokens
+import com.suhub.app.browser.BrowserBack
 import com.suhub.app.browser.BrowserController
 import com.suhub.app.browser.BrowserHandoff
 import com.suhub.app.browser.BrowserStore
@@ -111,8 +112,8 @@ fun BrowserScreen() {
         }
     }
 
-    LaunchedEffect(active?.id, active?.url, editing) {
-        if (!editing) address = active?.url ?: ""
+    LaunchedEffect(active?.id, active?.url, active?.showHome, editing) {
+        if (!editing) address = if (active?.showHome == true) "" else active?.url ?: ""
     }
 
     BackHandler {
@@ -121,8 +122,8 @@ fun BrowserScreen() {
             focusManager.clearFocus()
         } else if (overlay.isNotEmpty()) {
             overlay = ""
-        } else if (active != null) {
-            controller.back(active)
+        } else {
+            controller.activeTab()?.let { controller.back(it) }
         }
     }
 
@@ -139,14 +140,14 @@ fun BrowserScreen() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
-                onClick = { active?.let { controller.back(it) } },
-                enabled = active?.canGoBack == true
+                onClick = { controller.activeTab()?.let { controller.back(it) } },
+                enabled = active != null && !active.showHome && (active.url != null || active.canGoBack)
             ) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(Tokens.Icon24.dp))
             }
             IconButton(
-                onClick = { active?.let { controller.forward(it) } },
-                enabled = active?.canGoForward == true
+                onClick = { controller.activeTab()?.let { controller.forward(it) } },
+                enabled = active != null && BrowserBack.forwardAllowed(active.showHome, active.url != null, active.canGoForward)
             ) {
                 Icon(Icons.Filled.ArrowForward, contentDescription = "Forward", modifier = Modifier.size(Tokens.Icon24.dp))
             }
@@ -163,7 +164,7 @@ fun BrowserScreen() {
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 OutlinedTextField(
-                    value = if (editing) address else BrowserUrl.displayUrl(active?.url ?: ""),
+                    value = if (editing) address else if (active?.showHome == true) "" else BrowserUrl.displayUrl(active?.url ?: ""),
                     onValueChange = {
                         address = it
                         editing = true
@@ -173,7 +174,7 @@ fun BrowserScreen() {
                         .onFocusChanged {
                             if (it.isFocused) {
                                 editing = true
-                                address = active?.url ?: ""
+                                address = if (active?.showHome == true) "" else active?.url ?: ""
                             }
                         },
                     placeholder = { Text("Search or URL", maxLines = 1, fontSize = 14.sp) },
@@ -296,7 +297,7 @@ fun BrowserScreen() {
             }
         }
 
-        if (active != null && active.url != null) {
+        if (active != null && active.url != null && !active.showHome) {
             val host = BrowserUrl.hostOf(active.url)
             val shieldOn = Prefs.isShieldOn(context, host)
             Row(
@@ -369,7 +370,7 @@ fun BrowserScreen() {
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            if (active == null || active.url == null) {
+            if (active == null || active.url == null || active.showHome) {
                 StartPage(controller, version)
             }
             if (overlay == "tabs") {
@@ -408,7 +409,7 @@ fun BrowserScreen() {
             val detectedList by MediaDetector.resources.collectAsState()
             val detectedSite = BrowserUrl.hostOf(controller.activeTab()?.url)
             val detectedCount = detectedList.count { it.siteHost == detectedSite }
-            if (detectedCount > 0 && overlay.isEmpty() && active?.url != null) {
+            if (detectedCount > 0 && overlay.isEmpty() && active?.url != null && !active.showHome) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)

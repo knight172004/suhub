@@ -20,6 +20,7 @@ class BrowserTab(
     var blockedRedirects by mutableStateOf(0)
     var blockedPopups by mutableStateOf(0)
     var media by mutableStateOf<List<MediaItem>>(emptyList())
+    var showHome by mutableStateOf(false)
 
     val isStart: Boolean get() = url == null
 }

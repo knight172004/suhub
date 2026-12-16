@@ -70,6 +70,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     var readerPage by mutableStateOf<ReaderPage?>(null)
     var guardPrompt by mutableStateOf<GuardPrompt?>(null)
     private val guardStates = HashMap<String, TabGuard>()
+    private val backGuard = BackGuard()
     private var container: FrameLayout? = null
     private var attached = false
     private var disposed = false
@@ -313,6 +314,7 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     override fun onPageStartedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
         onMain {
+            backGuard.settle()
             if (tab.url != url) {
                 tab.url = url
                 tab.blocked = 0
@@ -330,6 +332,7 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     override fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
         onMain {
+            backGuard.settle()
             if (tab.url != url) tab.url = url
             tab.canGoBack = canBack
             tab.canGoForward = canForward
@@ -346,6 +349,7 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     override fun onVisited(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
         onMain {
+            backGuard.settle()
             if (url.isNotEmpty() && BrowserUrl.isHttp(url) && tab.url != url) tab.url = url
             tab.canGoBack = canBack
             tab.canGoForward = canForward
@@ -857,7 +861,8 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     fun selectTab(id: String) {
-        if (tabList.none { it.id == id }) return
+        val target = tabList.firstOrNull { it.id == id } ?: return
+        if (target.showHome) target.showHome = false
         activeId = id
         val tab = activeTab()
         val pendingUrl = tab?.url
@@ -908,6 +913,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         }
         pageUrls[tab.id] = url
         recordHop(guardState(tab), url, NavSource.USER_TAP)
+        tab.showHome = false
         tab.url = url
         tab.title = ""
         tab.blocked = 0
@@ -929,16 +935,48 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     fun back(tab: BrowserTab): Boolean {
-        val web = views[tab.id] ?: return false
-        if (!web.canGoBack()) return false
-        web.goBack()
-        web.post { refreshNav(tab) }
-        return true
+        if (tab.id != activeId) return true
+        if (!backGuard.allow(tab.id, System.currentTimeMillis())) return true
+        val web = views[tab.id]
+        val hasPage = tab.url != null
+        val canGoBack = hasPage && !tab.showHome && web != null && web.canGoBack()
+        return when (BrowserBack.decide(tab.showHome, hasPage, canGoBack)) {
+            BackAction.GO_BACK -> {
+                if (web != null && web.canGoBack()) {
+                    tab.canGoBack = true
+                    web.goBack()
+                    web.post { refreshNav(tab) }
+                    main.postDelayed({ backGuard.settle() }, 1000L)
+                } else {
+                    backGuard.settle()
+                    showBrowserHome(tab)
+                }
+                true
+            }
+            BackAction.SHOW_HOME -> {
+                backGuard.settle()
+                showBrowserHome(tab)
+                true
+            }
+            BackAction.STAY -> {
+                backGuard.settle()
+                true
+            }
+        }
+    }
+
+    private fun showBrowserHome(tab: BrowserTab) {
+        if (tab.url == null) return
+        tab.showHome = true
+        syncVisibility()
+        saveSession()
     }
 
     fun forward(tab: BrowserTab) {
+        if (tab.id != activeId) return
         val web = views[tab.id] ?: return
-        if (!web.canGoForward()) return
+        val hasPage = tab.url != null
+        if (!BrowserBack.forwardAllowed(tab.showHome, hasPage, web.canGoForward())) return
         web.goForward()
         web.post { refreshNav(tab) }
     }
@@ -1002,7 +1040,7 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     private fun syncVisibility() {
         val active = activeTab()
-        val showWeb = active != null && active.url != null && attached
+        val showWeb = active != null && active.url != null && !active.showHome && attached
         views.forEach { (id, web) ->
             web.visibility = if (showWeb && id == activeId) View.VISIBLE else View.GONE
         }
