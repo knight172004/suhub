@@ -44,8 +44,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.suhub.app.AppLock
 import com.suhub.app.Playback
 import com.suhub.app.Prefs
+import com.suhub.app.browser.BrowserHandoff
 import com.suhub.app.R
 import com.suhub.app.Tokens
 
@@ -61,6 +63,7 @@ private data class PlayRequest(
 fun SuhubRoot() {
     val context = LocalContext.current
     var light by remember { mutableStateOf(Prefs.lightTheme(context)) }
+    val locked by AppLock.locked.collectAsState()
     var tabIndex by rememberSaveable { mutableStateOf(0) }
     var play by remember { mutableStateOf<PlayRequest?>(null) }
     val nowPlaying by Playback.nowPlaying.collectAsState()
@@ -74,7 +77,10 @@ fun SuhubRoot() {
     )
 
     SuhubTheme(light = light) {
-        Box(Modifier.fillMaxSize()) {
+        if (locked) {
+            AppLockScreen()
+        }
+        if (!locked) Box(Modifier.fillMaxSize()) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 bottomBar = {
@@ -110,6 +116,10 @@ fun SuhubRoot() {
                             onLightChange = {
                                 light = it
                                 Prefs.setLightTheme(context, it)
+                            },
+                            onOpenBrowser = { url ->
+                                BrowserHandoff.request(url)
+                                tabIndex = 2
                             }
                         )
                     }

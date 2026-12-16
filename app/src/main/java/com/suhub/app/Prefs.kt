@@ -26,6 +26,11 @@ object Prefs {
     private const val KEY_FP_NOISE = "fingerprint_noise"
     private const val KEY_EQ_ENABLED = "equalizer_enabled"
     private const val KEY_EQ_PRESET = "equalizer_preset"
+    private const val KEY_LOCK_ENABLED = "app_lock_enabled"
+    private const val KEY_LOCK_SALT = "app_lock_salt"
+    private const val KEY_LOCK_HASH = "app_lock_hash"
+    private const val KEY_LOCK_TIMEOUT = "app_lock_timeout_sec"
+    private const val KEY_LOCK_BIOMETRIC = "app_lock_biometric"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -167,6 +172,32 @@ object Prefs {
 
     fun setEqualizerPreset(context: Context, preset: Int) {
         store(context).edit().putInt(KEY_EQ_PRESET, preset.coerceAtLeast(0)).apply()
+    }
+
+    fun appLockEnabled(context: Context): Boolean = store(context).getBoolean(KEY_LOCK_ENABLED, false)
+
+    fun setAppLockEnabled(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_LOCK_ENABLED, value).apply()
+    }
+
+    fun appLockSalt(context: Context): String = store(context).getString(KEY_LOCK_SALT, "").orEmpty()
+
+    fun appLockHash(context: Context): String = store(context).getString(KEY_LOCK_HASH, "").orEmpty()
+
+    fun setAppLockPin(context: Context, salt: String, hash: String) {
+        store(context).edit().putString(KEY_LOCK_SALT, salt).putString(KEY_LOCK_HASH, hash).apply()
+    }
+
+    fun appLockTimeoutSec(context: Context): Int = store(context).getInt(KEY_LOCK_TIMEOUT, 60).coerceAtLeast(0)
+
+    fun setAppLockTimeoutSec(context: Context, value: Int) {
+        store(context).edit().putInt(KEY_LOCK_TIMEOUT, value.coerceAtLeast(0)).apply()
+    }
+
+    fun appLockBiometric(context: Context): Boolean = store(context).getBoolean(KEY_LOCK_BIOMETRIC, false)
+
+    fun setAppLockBiometric(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_LOCK_BIOMETRIC, value).apply()
     }
 
     fun snapshot(context: Context): BackupCodec.Settings = BackupCodec.Settings(

@@ -17,8 +17,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Queue.init(applicationContext)
+        AppLock.init(applicationContext)
         askLegacyStoragePermission()
         setContent { SuhubRoot() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppLock.onForeground(applicationContext)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLock.onBackground(applicationContext)
     }
 
     private fun askLegacyStoragePermission() {

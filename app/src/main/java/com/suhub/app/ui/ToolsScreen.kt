@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.suhub.app.Tokens
 
 @Composable
-fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit) {
+fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit, onOpenBrowser: (String) -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -34,6 +34,7 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit) {
         Spacer(Modifier.height(Tokens.Space20.dp))
         Text(text = "Tools", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(Tokens.Space16.dp))
+        ToolsCentreCard(onOpenBrowser = onOpenBrowser)
         EngineCard()
         StorageCard()
         FileToolsCard()

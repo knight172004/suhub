@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +71,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.suhub.app.Prefs
 import com.suhub.app.Tokens
 import com.suhub.app.browser.BrowserController
+import com.suhub.app.browser.BrowserHandoff
 import com.suhub.app.browser.BrowserStore
 import com.suhub.app.browser.BrowserTab
 import com.suhub.app.browser.BrowserUrl
@@ -87,6 +89,14 @@ fun BrowserScreen() {
     var menuOpen by remember { mutableStateOf(false) }
     val active = controller.activeTab()
     val version = controller.dataVersion
+    val pendingLink by BrowserHandoff.pending.collectAsState()
+    LaunchedEffect(pendingLink, controller.tabs.size) {
+        val link = pendingLink
+        if (link != null && controller.tabs.isNotEmpty()) {
+            controller.newTab(false, link)
+            BrowserHandoff.clear()
+        }
+    }
 
     DisposableEffect(controller) {
         onDispose { controller.dispose() }

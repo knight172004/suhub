@@ -409,4 +409,60 @@ object FileOps {
         }
         return total
     }
+    fun privateDir(context: Context): File = File(context.applicationContext.filesDir, "private_downloads")
+
+    fun scanPrivateFolder(context: Context): List<FileRef> {
+        val dir = privateDir(context)
+        val out = ArrayList<FileRef>()
+        try {
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && !f.name.startsWith(".")) {
+                    val uri = try {
+                        Files.contentUriForFile(context, f).toString()
+                    } catch (_: Throwable) {
+                        f.absolutePath
+                    }
+                    out.add(FileRef(uri, f.name, f.length(), "Private folder"))
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return out.sortedBy { it.name.lowercase() }
+    }
+
+    fun moveToPrivate(context: Context, ref: FileRef): FileRef? {
+        val app = context.applicationContext
+        val dir = privateDir(app)
+        if (!dir.exists()) dir.mkdirs()
+        try {
+            val marker = File(dir, ".nomedia")
+            if (!marker.exists()) marker.createNewFile()
+        } catch (_: Throwable) {
+        }
+        val taken = dir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
+        val name = Files.uniqueName(taken, ref.name)
+        val dest = File(dir, name)
+        val copied = try {
+            val input = openInput(app, ref.uri) ?: return null
+            input.use { src ->
+                FileOutputStream(dest).use { dst -> copyStream(src, dst) }
+            }
+            true
+        } catch (_: Throwable) {
+            try {
+                dest.delete()
+            } catch (_: Throwable) {
+            }
+            false
+        }
+        if (!copied) return null
+        delete(app, ref.uri)
+        val uri = try {
+            Files.contentUriForFile(app, dest).toString()
+        } catch (_: Throwable) {
+            dest.absolutePath
+        }
+        return FileRef(uri, name, dest.length(), "Private folder")
+    }
+
 }
