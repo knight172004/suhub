@@ -1,0 +1,23 @@
+package com.suhub.app.browser
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/** One browser tab: its page state and what the browser found on this page. */
+class BrowserTab(
+    val id: String,
+    val isPrivate: Boolean,
+    startUrl: String? = null
+) {
+    var url by mutableStateOf(startUrl)
+    var title by mutableStateOf("")
+    var canGoBack by mutableStateOf(false)
+    var canGoForward by mutableStateOf(false)
+    var loading by mutableStateOf(false)
+    var progress by mutableStateOf(0)
+    var blocked by mutableStateOf(0)
+    var media by mutableStateOf<List<MediaItem>>(emptyList())
+
+    val isStart: Boolean get() = url == null
+}

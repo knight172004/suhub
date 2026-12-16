@@ -65,7 +65,7 @@ fun SuhubRoot() {
                 when (tabIndex) {
                     0 -> HomeScreen()
                     1 -> DownloadsScreen()
-                    2 -> PlaceholderScreen("Browser", "The browser arrives in a later stage.")
+                    2 -> BrowserScreen()
                     else -> ToolsScreen(
                         light = light,
                         onLightChange = {

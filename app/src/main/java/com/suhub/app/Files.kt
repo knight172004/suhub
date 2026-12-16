@@ -40,6 +40,9 @@ object Files {
             "3gp" -> "video/3gpp"
             "mov" -> "video/quicktime"
             "ts" -> "video/mp2t"
+            "zip" -> "application/zip"
+            "pdf" -> "application/pdf"
+            "apk" -> "application/vnd.android.package-archive"
             "mp3" -> "audio/mpeg"
             "m4a" -> "audio/mp4"
             "aac" -> "audio/aac"
@@ -66,31 +69,47 @@ object Files {
     }
 
     /** Copies a finished temp file into the public Movies/Suhub or Music/Suhub collection. */
-    fun export(context: Context, src: File, name: String, audio: Boolean): Saved {
+    fun export(context: Context, src: File, name: String, audio: Boolean): Saved =
+        exportInternal(context, src, name, if (audio) 1 else 0)
+
+    /** Direct browser files: audio to Music/Suhub, video to Movies/Suhub, anything else to Download/Suhub. */
+    fun exportDirect(context: Context, src: File, name: String): Saved {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val kind = when (ext) {
+            "mp3", "m4a", "aac", "ogg", "opus", "wav", "flac" -> 1
+            "mp4", "m4v", "webm", "mkv", "mov", "3gp", "ts" -> 0
+            else -> 2
+        }
+        return exportInternal(context, src, name, kind)
+    }
+
+    private fun exportInternal(context: Context, src: File, name: String, kind: Int): Saved {
         val clean = safeName(name)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            exportQ(context, src, clean, audio)
+            exportQ(context, src, clean, kind)
         } else {
-            exportLegacy(src, clean, audio)
+            exportLegacy(src, clean, kind)
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun exportQ(context: Context, src: File, name: String, audio: Boolean): Saved {
+    private fun exportQ(context: Context, src: File, name: String, kind: Int): Saved {
         val resolver = context.contentResolver
+        val folder = when (kind) {
+            1 -> Environment.DIRECTORY_MUSIC
+            0 -> Environment.DIRECTORY_MOVIES
+            else -> Environment.DIRECTORY_DOWNLOADS
+        }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeFor(name))
-            put(
-                MediaStore.MediaColumns.RELATIVE_PATH,
-                (if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES) + "/" + SUBDIR
-            )
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder + "/" + SUBDIR)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val collection = if (audio) {
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        } else {
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val collection = when (kind) {
+            1 -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            0 -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
         }
         val uri = resolver.insert(collection, values) ?: throw IOException("MediaStore insert failed")
         try {
@@ -110,9 +129,13 @@ object Files {
     }
 
     @Suppress("DEPRECATION")
-    private fun exportLegacy(src: File, name: String, audio: Boolean): Saved {
+    private fun exportLegacy(src: File, name: String, kind: Int): Saved {
         val baseDir = Environment.getExternalStoragePublicDirectory(
-            if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
+            when (kind) {
+                1 -> Environment.DIRECTORY_MUSIC
+                0 -> Environment.DIRECTORY_MOVIES
+                else -> Environment.DIRECTORY_DOWNLOADS
+            }
         )
         val dir = File(baseDir, SUBDIR)
         if (!dir.exists()) dir.mkdirs()

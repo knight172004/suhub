@@ -141,6 +141,26 @@ private fun ActiveRow(task: Task) {
                         DownloadService.cancel(context, task.id)
                     }) { Text("Cancel") }
                     TaskStatus.FAILED, TaskStatus.CANCELLED -> {
+                        if (task.fallbackUrl != null) {
+                            TextButton(onClick = {
+                                val found = task.fallbackUrl ?: return@TextButton
+                                Queue.update(task.id) {
+                                    it.copy(
+                                        url = found,
+                                        direct = true,
+                                        formatId = null,
+                                        status = TaskStatus.QUEUED,
+                                        progress = 0f,
+                                        speed = "",
+                                        eta = -1L,
+                                        error = null,
+                                        fallbackUrl = null,
+                                        referer = it.referer.ifBlank { task.url }
+                                    )
+                                }
+                                DownloadService.start(context)
+                            }) { Text("Use found file") }
+                        }
                         TextButton(onClick = {
                             Queue.retry(task.id)
                             DownloadService.start(context)

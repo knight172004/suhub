@@ -26,6 +26,12 @@ object QueueCodec {
             if (task.fileUri != null) o.put("fileUri", task.fileUri) else o.put("fileUri", JSONObject.NULL)
             o.put("fileName", task.fileName)
             o.put("sizeBytes", task.sizeBytes)
+            o.put("referer", task.referer)
+            o.put("userAgent", task.userAgent)
+            o.put("cookie", task.cookie)
+            o.put("cookieHost", task.cookieHost)
+            o.put("direct", task.direct)
+            if (task.fallbackUrl != null) o.put("fallbackUrl", task.fallbackUrl) else o.put("fallbackUrl", JSONObject.NULL)
             arr.put(o)
         }
         root.put("tasks", arr)
@@ -72,7 +78,13 @@ object QueueCodec {
                         error = error,
                         fileUri = fileUri,
                         fileName = o.optString("fileName", ""),
-                        sizeBytes = o.optLong("sizeBytes", 0L)
+                        sizeBytes = o.optLong("sizeBytes", 0L),
+                        referer = o.optString("referer", ""),
+                        userAgent = o.optString("userAgent", ""),
+                        cookie = o.optString("cookie", ""),
+                        cookieHost = o.optString("cookieHost", ""),
+                        direct = o.optBoolean("direct", false),
+                        fallbackUrl = if (o.isNull("fallbackUrl")) null else o.optString("fallbackUrl", "").ifEmpty { null }
                     )
                 )
             }
