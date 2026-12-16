@@ -1,8 +1,5 @@
 package com.suhub.app.ui
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -28,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.suhub.app.BatteryOpt
 import com.suhub.app.DownloadService
 import com.suhub.app.Duplicates
 import com.suhub.app.Fragments
@@ -45,8 +47,8 @@ import com.suhub.app.LinkImport
 import com.suhub.app.Mode
 import com.suhub.app.Prefs
 import com.suhub.app.Queue
-import com.suhub.app.ScheduleAlarm
 import com.suhub.app.ScheduleTime
+import com.suhub.app.ScheduleWork
 import com.suhub.app.SpeedLimit
 import com.suhub.app.Task
 import com.suhub.app.Tokens
@@ -64,7 +66,17 @@ fun DownloadToolsCard() {
     var fragments by remember { mutableStateOf(Prefs.fragments(context)) }
     var fragmentsMenu by remember { mutableStateOf(false) }
     var wifiOnly by remember { mutableStateOf(Prefs.wifiOnly(context)) }
+    var reliable by remember { mutableStateOf(Prefs.reliableBackground(context)) }
+    var batteryOk by remember { mutableStateOf(BatteryOpt.ignoring(context)) }
     var note by remember { mutableStateOf<String?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) batteryOk = BatteryOpt.ignoring(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -209,6 +221,30 @@ fun DownloadToolsCard() {
                 }
             )
         }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().height(Tokens.Row.dp)
+        ) {
+            Text("Reliable background downloads", modifier = Modifier.weight(1f))
+            Switch(
+                checked = reliable,
+                onCheckedChange = { on ->
+                    reliable = on
+                    Prefs.setReliableBackground(context, on)
+                    if (on && !BatteryOpt.ignoring(context)) BatteryOpt.request(context)
+                    batteryOk = BatteryOpt.ignoring(context)
+                }
+            )
+        }
+        Text(
+            text = if (reliable && !batteryOk) {
+                "Battery optimisation is still on, so Android may stop downloads in the background. Allow it so they finish."
+            } else {
+                "Lets downloads keep running with the screen off. Android will ask to let Suhub ignore battery optimisation."
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp
+        )
         ScheduleStartRow()
         Spacer(Modifier.height(Tokens.Space8.dp))
         Row(
@@ -238,7 +274,6 @@ private fun ScheduleStartRow() {
     val context = LocalContext.current
     var minutes by remember { mutableStateOf(Prefs.scheduleMinutes(context)) }
     var picker by remember { mutableStateOf(false) }
-    var exactOk by remember { mutableStateOf(ScheduleAlarm.canExact(context)) }
 
     Box {
         Row(
@@ -246,10 +281,7 @@ private fun ScheduleStartRow() {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(Tokens.Row.dp)
-                .clickable {
-                    exactOk = ScheduleAlarm.canExact(context)
-                    picker = true
-                }
+                .clickable { picker = true }
         ) {
             Text("Scheduled start", modifier = Modifier.weight(1f))
             Text(
@@ -278,8 +310,7 @@ private fun ScheduleStartRow() {
                         val chosen = state.hour * 60 + state.minute
                         minutes = chosen
                         Prefs.setScheduleMinutes(context, chosen)
-                        ScheduleAlarm.arm(context)
-                        exactOk = ScheduleAlarm.canExact(context)
+                        ScheduleWork.arm(context)
                         picker = false
                     }) { Text("Set") }
                 },
@@ -289,7 +320,7 @@ private fun ScheduleStartRow() {
                             TextButton(onClick = {
                                 minutes = ScheduleTime.OFF
                                 Prefs.setScheduleMinutes(context, ScheduleTime.OFF)
-                                ScheduleAlarm.arm(context)
+                                ScheduleWork.arm(context)
                                 picker = false
                             }) { Text("Turn off") }
                         }
@@ -299,24 +330,12 @@ private fun ScheduleStartRow() {
             )
         }
     }
-    if (minutes >= 0 && !exactOk) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = "Allow exact alarms so it starts on time",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = {
-                try {
-                    context.startActivity(
-                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + context.packageName))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: Throwable) {
-                }
-            }) { Text("Allow") }
-        }
+    if (minutes >= 0) {
+        Text(
+            text = "Runs through Android's background scheduler, so it can start a few minutes after the set time",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp
+        )
     }
 }
 

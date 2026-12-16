@@ -32,6 +32,8 @@ object Prefs {
     private const val KEY_LOCK_HASH = "app_lock_hash"
     private const val KEY_LOCK_TIMEOUT = "app_lock_timeout_sec"
     private const val KEY_LOCK_BIOMETRIC = "app_lock_biometric"
+    private const val KEY_NOTIF_ASKED = "notif_asked"
+    private const val KEY_RELIABLE_BG = "reliable_background"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -207,6 +209,20 @@ object Prefs {
         store(context).edit().putBoolean(KEY_LOCK_BIOMETRIC, value).apply()
     }
 
+    /** Set once the notification permission ask has been shown, answered or dismissed. */
+    fun notifAsked(context: Context): Boolean = store(context).getBoolean(KEY_NOTIF_ASKED, false)
+
+    fun setNotifAsked(context: Context) {
+        store(context).edit().putBoolean(KEY_NOTIF_ASKED, true).apply()
+    }
+
+    /** The switch that asks for the battery-optimisation exemption and lets boot resume downloads. */
+    fun reliableBackground(context: Context): Boolean = store(context).getBoolean(KEY_RELIABLE_BG, false)
+
+    fun setReliableBackground(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_RELIABLE_BG, value).apply()
+    }
+
     fun snapshot(context: Context): BackupCodec.Settings = BackupCodec.Settings(
         lightTheme = lightTheme(context),
         searchEngine = searchEngine(context).name,
@@ -239,7 +255,7 @@ object Prefs {
             .putBoolean(KEY_PRIVATE_FOLDER, settings.privateFolder)
             .apply()
         try {
-            ScheduleAlarm.arm(app)
+            ScheduleWork.arm(app)
         } catch (_: Throwable) {
         }
         try {

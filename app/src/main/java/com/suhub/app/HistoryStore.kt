@@ -9,6 +9,7 @@ import java.io.File
 object HistoryStore {
     private const val FILE = "history.json"
     private const val MAX = 300
+    const val MAX_AGE_MS = 30L * 24L * 60L * 60L * 1000L
 
     data class Entry(
         val id: String,
@@ -86,6 +87,22 @@ object HistoryStore {
             if (file.isFile) decode(file.readText()) else emptyList()
         } catch (_: Throwable) {
             emptyList()
+        }
+    }
+
+    /** Keeps only entries newer than [maxAgeMs] before [now]; the pure half of the cleanup. */
+    fun pruned(entries: List<Entry>, now: Long, maxAgeMs: Long = MAX_AGE_MS): List<Entry> =
+        entries.filter { it.time >= now - maxAgeMs }
+
+    @Synchronized
+    fun prune(context: Context, now: Long = System.currentTimeMillis()) {
+        try {
+            val file = File(context.applicationContext.filesDir, FILE)
+            if (!file.isFile) return
+            val current = decode(file.readText())
+            val kept = pruned(current, now)
+            if (kept.size != current.size) file.writeText(encode(kept))
+        } catch (_: Throwable) {
         }
     }
 

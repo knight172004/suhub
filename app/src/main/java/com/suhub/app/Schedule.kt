@@ -1,10 +1,5 @@
 package com.suhub.app
 
-import android.app.AlarmManager
-import android.app.PendingIntent
-import android.content.Context
-import android.content.Intent
-import android.os.Build
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -42,59 +37,5 @@ object ScheduleTime {
             next.add(Calendar.DAY_OF_YEAR, 1)
         }
         return next.timeInMillis
-    }
-}
-
-/** Arms one daily alarm for the set time and cancels it when the schedule is off. */
-object ScheduleAlarm {
-    const val ACTION_START = "com.suhub.app.action.SCHEDULED_START"
-    private const val REQUEST = 4311
-
-    fun arm(context: Context) {
-        val app = context.applicationContext
-        val manager = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val pending = pendingIntent(app)
-        if (!Prefs.scheduleEnabled(app)) {
-            try {
-                manager.cancel(pending)
-            } catch (_: Throwable) {
-            }
-            return
-        }
-        val at = ScheduleTime.nextTrigger(System.currentTimeMillis(), Prefs.scheduleMinutes(app))
-        try {
-            if (canExact(app)) {
-                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
-            } else {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
-            }
-        } catch (_: Throwable) {
-            try {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    /** Exact alarms need no special allowance before Android 12, and are granted by default on 12 and 13. */
-    fun canExact(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-        val manager = context.applicationContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            ?: return false
-        return try {
-            manager.canScheduleExactAlarms()
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private fun pendingIntent(context: Context): PendingIntent {
-        val intent = Intent(context, ScheduleReceiver::class.java).setAction(ACTION_START)
-        return PendingIntent.getBroadcast(
-            context,
-            REQUEST,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
     }
 }

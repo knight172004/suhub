@@ -43,6 +43,7 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit, onOpenBrowser:
         FilenameCard()
         HistoryCard()
         SettingsCard(light, onLightChange)
+        ErrorLogCard()
         AboutCard()
         Spacer(Modifier.height(Tokens.Space8.dp))
     }

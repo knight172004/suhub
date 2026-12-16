@@ -21,10 +21,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -39,7 +42,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class DownloadService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scope: CoroutineScope? = null
     private var loop: Job? = null
 
     private val running: MutableSet<String> = Collections.synchronizedSet(mutableSetOf<String>())
@@ -53,6 +56,7 @@ class DownloadService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ErrorLog.handler(applicationContext))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -83,19 +87,20 @@ class DownloadService : Service() {
 
         goForeground()
         if (loop?.isActive != true) {
-            loop = scope.launch { runLoop() }
+            loop = scope?.launch { runLoop() }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        scope.cancel()
+        scope?.cancel()
     }
 
     private suspend fun runLoop() {
         Queue.init(applicationContext)
         if (!awaitEngine()) {
+            ErrorLog.record(this, "engine", "engine not ready")
             failQueued("Engine not ready")
             return
         }
@@ -111,10 +116,11 @@ class DownloadService : Service() {
     private suspend fun worker() {
         while (true) {
             if (Queue.isPaused()) break
-            if (Prefs.wifiOnly(this) && !Net.isWifi(this)) {
-                if (Queue.snapshot().tasks.none { it.status == TaskStatus.QUEUED }) break
+            val queued = Queue.snapshot().tasks.count { it.status == TaskStatus.QUEUED }
+            if (queued == 0) break
+            if (WifiRule.shouldWait(Prefs.wifiOnly(this), Net.isWifi(this), queued)) {
                 notifyWaitingForWifi()
-                delay(2000L)
+                if (!awaitWifiOrPause()) break
                 continue
             }
             val task = Queue.claimNext() ?: break
@@ -124,6 +130,24 @@ class DownloadService : Service() {
             } finally {
                 running.remove(task.id)
             }
+        }
+    }
+
+    /**
+     * Waits for a Wi-Fi link through a network callback, with no polling: the first Wi-Fi
+     * callback resumes the worker once, and pausing the queue ends the wait.
+     */
+    private suspend fun awaitWifiOrPause(): Boolean = coroutineScope {
+        val wifi = async { Net.awaitWifi(applicationContext) }
+        val paused = async { Queue.state.first { it.paused } }
+        try {
+            select<Boolean> {
+                wifi.onAwait { it }
+                paused.onAwait { false }
+            }
+        } finally {
+            wifi.cancel()
+            paused.cancel()
         }
     }
 
@@ -366,6 +390,7 @@ class DownloadService : Service() {
             Queue.cancel(task.id)
         } catch (t: Throwable) {
             if (Queue.statusOf(task.id) != TaskStatus.CANCELLED) {
+                ErrorLog.record(this, "download", t)
                 if (Prefs.wifiOnly(this) && !Net.isWifi(this)) {
                     Queue.update(task.id) {
                         it.copy(status = TaskStatus.QUEUED, progress = 0f, speed = "", eta = -1L, error = null)

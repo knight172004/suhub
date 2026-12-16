@@ -1,18 +1,37 @@
 package com.suhub.app
 
 import android.app.Application
+import android.os.Process
+import kotlin.system.exitProcess
 
 class SuhubApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        installCrashLog()
         Queue.init(this)
         Engine.prepare(this)
-        ScheduleAlarm.arm(this)
+        ScheduleWork.arm(this)
+        ScheduleWork.armCleanup(this)
         Thread {
             try {
                 Files.cleanOldTemp(this)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                ErrorLog.record(this, "cleanup", t)
             }
         }.start()
+    }
+
+    /** A crash goes into the error log first, then to the system handler as before. */
+    private fun installCrashLog() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            ErrorLog.record(this, "crash", error)
+            if (previous != null) {
+                previous.uncaughtException(thread, error)
+            } else {
+                Process.killProcess(Process.myPid())
+                exitProcess(10)
+            }
+        }
     }
 }

@@ -44,6 +44,7 @@ import com.suhub.app.Files
 import com.suhub.app.Format
 import com.suhub.app.Library
 import com.suhub.app.Net
+import com.suhub.app.NotifPermission
 import com.suhub.app.Prefs
 import com.suhub.app.Queue
 import com.suhub.app.ScheduleTime
@@ -63,6 +64,8 @@ fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
     val waitingWifi = Prefs.wifiOnly(context) &&
         !Net.isWifi(context) &&
         state.tasks.any { it.status == TaskStatus.QUEUED }
+    val notifOff = !NotifPermission.granted(context) &&
+        state.tasks.any { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
     val scheduleMinutes = Prefs.scheduleMinutes(context)
     val scheduledLine = if (scheduleMinutes >= 0 && state.tasks.any { it.status == TaskStatus.QUEUED }) {
         ScheduleTime.line(scheduleMinutes)
@@ -98,6 +101,15 @@ fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
             Text(
                 text = "Waiting for Wi-Fi",
                 color = MaterialTheme.colorScheme.primary,
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(Tokens.Space8.dp))
+        }
+
+        if (notifOff) {
+            Text(
+                text = "Notifications are off. Allow them in phone settings to see download progress in the shade",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp
             )
             Spacer(Modifier.height(Tokens.Space8.dp))
