@@ -155,7 +155,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         }
         web.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
             if (url != null) {
-                onMain { handleFileLink(tab, url, userAgent ?: "", contentDisposition, mimetype, contentLength) }
+                onMain { fileLink(tab, url, userAgent ?: "", contentDisposition, mimetype, contentLength) }
             }
         })
         views[tab.id] = web
@@ -291,9 +291,10 @@ class BrowserController(private val context: Context) : BrowserHost {
         if (tabList.none { it.id == id }) return
         activeId = id
         val tab = activeTab()
-        if (tab != null && tab.url != null && !views.containsKey(tab.id)) {
+        val pendingUrl = tab?.url
+        if (tab != null && pendingUrl != null && !views.containsKey(tab.id)) {
             val web = ensureView(tab)
-            web.loadUrl(tab.url)
+            web.loadUrl(pendingUrl)
         }
         syncVisibility()
         applyCookieMode()
