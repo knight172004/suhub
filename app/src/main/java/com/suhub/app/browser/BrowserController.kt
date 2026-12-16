@@ -2,37 +2,29 @@ package com.suhub.app.browser
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Color
-port android.os.Handler	import android.os.Looper
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.suhub.app.DownloadService
-import com.suhub.app.Mode
 import com.suhub.app.Prefs
-import com.suhub.app.Queue
-import com.suhub.app.Task
-import java.io.ByteArrayInputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** Owns the WebViews, tabs, history, bookmarks, shield and media sniffing for the Browser tab. */
 @SuppressLint("SetJavaScriptEnabled")
-class BrowserController(private val context: Context) {
+class BrowserController(private val context: Context) : BrowserHost {
 
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -50,6 +42,9 @@ class BrowserController(private val context: Context) {
     private var disposed = false
 
     val tabs: List<BrowserTab> get() = tabList
+
+    override val appContext: Context get() = app
+    override val hostRules: Set<String> get() = hosts
 
     fun activeTab(): BrowserTab? = tabList.firstOrNull { it.id == activeId } ?: tabList.firstOrNull()
 
@@ -74,7 +69,7 @@ class BrowserController(private val context: Context) {
         container = frame
         val restored = BrowserStore.session(app)
         if (restored.isNotEmpty()) {
-            restored.take(BrowserStore.MAX_TABS).socialy { saved ->
+            restored.take(BrowserStore.MAX_TABS).forEach { saved ->
                 val tab = BrowserTab(UUID.randomUUID().toString(), false, saved.url)
                 tab.title = saved.title
                 tab.loading = true
@@ -133,7 +128,7 @@ class BrowserController(private val context: Context) {
         } catch (_: Throwable) {
         }
         web.addJavascriptInterface(BrowserBridge { raw -> onBridgeMedia(tab, raw) }, BRIDGE)
-        web.webViewClient = createClient(tab)
+        web.webViewClient = BrowserClient(this).bind(tab)
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 onMain {
@@ -172,92 +167,63 @@ class BrowserController(private val context: Context) {
         return web
     }
 
-    private fun createClient(tab: BrowserTab): WebViewClient = object : WebViewClient() {
+    override fun pageUrlOf(tab: BrowserTab): String = pageUrls[tab.id] ?: ""
 
-        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-            val uri = request?.url ?: return null
-            val url = uri.toString()
-            if (!BrowserUrl.isHttp(url)) return null
-            val pageUrl = pageUrls[tab.id] ?: ""
-            MediaClassifier.itemFor(url, pageUrl)?.let { item -> sniffMedia(tab, item, pageUrl) }
-            val pageHost = BrowserUrl.hostOf(pageUrl)
-            if (Prefs.isShieldOn(app, pageHost) && hosts.isNotEmpty()) {
-                val mainFrame = request.isForMainFrame
-                val accept = request.requestHeaders?G.get("Accept")
-                if (Blocker.isBlocked(url, true, hosts, mainFrame, accept)) {
-                    onMain { tab.blocked += 1 }
-                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                }
-            }
-            return null
-        }
+    override fun setPageUrl(tab: BrowserTab, url: String) {
+        pageUrls[tab.id] = url
+    }
 
-        override fun shouldOverrideUrlLoading(view: WebView?,request: WebResourceRequest?): Boolean {
-            val url = request?.url?.toString() ?: return false
-            if (!BrowserUrl.isHttp(url)) return true
-            if (MediaClassifier.isDirectFile(url, null)) {
-                handleFileLink(
-                    tab,
-                    url,
-                    view?.settings?.userAgentString ?: "",
-                    null,
-                    null,
-                    0L
-                )
-                return true
+    override fun onPageStartedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
+        onMain {
+            if (tab.url != url) {
+                tab.url = url
+                tab.blocked = 0
+                tab.media = emptyList()
+                tab.progress = 0
+                tab.loading = true
+                tab.title = ""
             }
-            return false
-        }
-
-        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-            super.onPageStarted(view, url, favicon)
-            if (url == null || !BrowserUrl.isHttp(url)) return
-            val previous = pageUrls.put(tab.id, url)
-            onMain {
-                if (tab.url != url) {
-                    tab.url = url
-                    tab.blocked = 0
-                    tab.media = emptyList()
-                    tab.progress = 0
-                    tab.loading = true
-                    if (previous != url) tab.title = ""
-                }
-                tab.canGoBack = view?.canGoBack() ?: false
-                tab.canGoForward = view?.canGoForward() ?: false
-            }
-        }
-
-        override fun onPageFinished(view: WebView?, url: String?) {
-            super.onPageFinished(view, url)
-            if (url == null || !BrowserUrl.isHttp(url)) return
-            pageUrls[tab.id] = url
-            onMain {
-                if (tab.url != url) tab.url = url
-                tab.canGoBack = view?.canGoBack() ?: false
-                tab.canGoForward = view?.canGoForward() ?: false
-                tab.loading = false
-                tab.progress = 100
-                if (!tab.isPrivate) {
-                    BrowserStore.addHistory(app, url, tab.title)
-                    dataVersion += 1
-                }
-                saveSession()
-            }
-            if (view != null) injectScripts(view, tab)
-        }
-
-        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-            super.doUpdateVisitedHistory(view, url, isReload)
-            if (url != null && BrowserUrl.isHttp(url)) pageUrls[tab.id] = url
-            onMain {
-                if (url != null && BrowserUrl.isHttp(url) && tab.url != url) tab.url = url
-                tab.canGoBack = view?.canGoBack() ?: false
-                tab.canGoForward = view?.canGoForward() ?: false
-            }
+            tab.canGoBack = canBack
+            tab.canGoForward = canForward
         }
     }
 
-    private fun injectScripts(web: WebView, tab: BrowserTab) {
+    override fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
+        onMain {
+            if (tab.url != url) tab.url = url
+            tab.canGoBack = canBack
+            tab.canGoForward = canForward
+            tab.loading = false
+            tab.progress = 100
+            if (!tab.isPrivate) {
+                BrowserStore.addHistory(app, url, tab.title)
+                dataVersion += 1
+            }
+            saveSession()
+        }
+    }
+
+    override fun onVisited(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
+        onMain {
+            if (url.isNotEmpty() && BrowserUrl.isHttp(url) && tab.url != url) tab.url = url
+            tab.canGoBack = canBack
+            tab.canGoForward = canForward
+        }
+    }
+
+    override fun onBlockedRequest(tab: BrowserTab) {
+        onMain { tab.blocked += 1 }
+    }
+
+    override fun onMediaFound(tab: BrowserTab, item: MediaItem, pageUrl: String) {
+        if (pageUrl.isNotBlank()) SniffStore.record(pageUrl, item)
+        onMain {
+            val updated = MediaClassifier.addMedia(tab.media, item)
+            if (updated.size != tab.media.size) tab.media = updated
+        }
+    }
+
+    override fun injectPageScripts(web: WebView, tab: BrowserTab) {
         val page = pageUrls[tab.id] ?: tab.url ?: ""
         val shieldOn = Prefs.isShieldOn(app, BrowserUrl.hostOf(page))
         try {
@@ -266,27 +232,17 @@ class BrowserController(private val context: Context) {
         }
     }
 
-    private fun sniffMedia(tab: BrowserTab, item: MediaItem, pageUrl: String) {
-        if (pageUrl.isNotBlank()) SniffStore.record(pageUrl, item)
-        onMain {
-            val updated = MediaClassifier.addMedia(tab.media, item)
-            if (updated.size != tab.media.size) tab.media = updated
-        }
-    }
-
     private fun onBridgeMedia(tab: BrowserTab, raw: String) {
         val url = raw.trim()
         if (!BrowserUrl.isHttp(url)) return
         val page = pageUrls[tab.id] ?: ""
         val item = MediaClassifier.itemFor(url, page) ?: return
-        if (page.isNotBlank()) SniffStore.record(page, item)
-        onMain {
-            val updated = MediaClassifier.addMedia(tab.media, item)
-            if (updated.size != tab.media.size) tab.media = updated
-        }
+        onMediaFound(tab, item, page)
     }
 
-    private fun handleFileLink
+    private fun uaOf(tab: BrowserTab): String = views[tab.id]?.settings?.userAgentString ?: ""
+
+    override fun fileLink(
         tab: BrowserTab,
         url: String,
         userAgent: String,
@@ -294,60 +250,19 @@ class BrowserController(private val context: Context) {
         mime: String?,
         length: Long
     ) {
-        if (!MediaClassifier.isDirectFile(url, disposition)) return
-        val cookie = if (tab.isPrivate) "" else try {
-            CookieManager.getInstance().getCookie(url) ?: ""
-        } catch (_: Throwable) {
-            ""
-        }
-        val page = tab.url ?: ""
-        val name = MediaClassifier.fileName(disposition, url)
-        val audio = isAudio(url, disposition, mime)
-        val task = Task(
-            id = UUID.randomUUID().toString(),
-            url = url,
-            mode = if (audio) Mode.AUDIO else Mode.VIDEO,
-            title = name.substringBeforeLast('.', name),
-            sizeBytes = if (length > 0L) length else 0L,
-            referer = page,
-            userAgent = userAgent.ifBlank { views[tab.id]?.settings?.userAgentString ?: "" },
-            cookie = cookie,
-            cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(url) else "",
-            direct = true
-        )
-        Queue.add(task)
-        DownloadService.start(app)
-        setNotice("Added to downloads")
-    }
-
-    private fun isAudio(url: String, disposition: String?, mime: String?): Boolean {
-        val name = MediaClassifier.fileName(disposition, url).lowercase()
-        val ext = name.substringAfterLast('.', "")
-        if (ext in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")) return true
-        return mime?.lowercase()?.startsWith("audio/") == true
+        BrowserDownloads.fileLink(
+            app,
+            tab,
+            url,
+            userAgent.ifBlank { uaOf(tab) },
+            disposition,
+            mime,
+            length
+        ) { msg -> setNotice(msg) }
     }
 
     fun downloadMedia(tab: BrowserTab, item: MediaItem) {
-        val cookie = if (tab.isPrivate) "" else try {
-            CookieManager.getInstance().getCookie(item.url) ?: ""
-        } catch (_: Throwable) {
-            ""
-        }
-        val direct = item.kind != MediaKind.HLS && item.kind != MediaKind.DASH
-        val task = Task(
-            id = UUID.randomUUID().toString(),
-            url = item.url,
-            mode = if (item.kind.audio) Mode.AUDIO else Mode.VIDEO,
-            title = item.name.substringBeforeLast('.', item.name),
-            referer = item.pageUrl.ifBlank { tab.url ?: "" },
-            userAgent = views[tab.id]?.settings?.userAgentString ?: "",
-            cookie = cookie,
-            cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(item.url) else "",
-            direct = direct
-        )
-        Queue.add(task)
-        DownloadService.start(app)
-        setNotice("Added to downloads")
+        BrowserDownloads.media(app, tab, item, uaOf(tab)) { msg -> setNotice(msg) }
     }
 
     fun newTab(isPrivate: Boolean, url: String? = null): BrowserTab? {
@@ -415,8 +330,7 @@ class BrowserController(private val context: Context) {
         if (!BrowserUrl.isHttp(url)) return
         if (tab.id != activeId) activeId = tab.id
         if (MediaClassifier.isDirectFile(url, null)) {
-            val ua = views[tab.id]?.settings?.userAgentString ?: ""
-            handleFileLink(tab, url, ua, null, null, 0L)
+            fileLink(tab, url, uaOf(tab), null, null, 0L)
             return
         }
         pageUrls[tab.id] = url
