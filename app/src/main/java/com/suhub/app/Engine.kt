@@ -44,6 +44,11 @@ object Engine {
     private val _updateNote = MutableStateFlow<String?>(null)
     val updateNote: StateFlow<String?> = _updateNote
 
+    private val _ffmpegReady = MutableStateFlow(false)
+    val ffmpegReady: StateFlow<Boolean> = _ffmpegReady
+
+    val isFfmpegReady: Boolean get() = _ffmpegReady.value
+
     val isReady: Boolean get() = _state.value is EngineState.Ready
 
     @Synchronized
@@ -75,7 +80,9 @@ object Engine {
             YoutubeDL.getInstance().init(app)
             try {
                 FFmpeg.getInstance().init(app)
+                _ffmpegReady.value = true
             } catch (_: Throwable) {
+                _ffmpegReady.value = false
             }
         })
         try {

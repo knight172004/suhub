@@ -2,6 +2,8 @@ package com.suhub.app
 
 import android.content.Context
 import com.suhub.app.browser.SearchEngine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 object Prefs {
     private const val NAME = "suhub"
@@ -10,6 +12,10 @@ object Prefs {
     private const val KEY_SHIELD_OFF = "shield_disabled_hosts"
     private const val KEY_SPEED_LIMIT = "speed_limit_kbps"
     private const val KEY_WIFI_ONLY = "wifi_only"
+    private const val KEY_TEMPLATE = "filename_template"
+    private const val KEY_SUB_LANGS = "subtitle_langs"
+    private const val KEY_SUB_EMBED = "subtitle_embed"
+    private const val KEY_AUDIO_CONTAINER = "audio_container"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -53,5 +59,42 @@ object Prefs {
 
     fun setWifiOnly(context: Context, value: Boolean) {
         store(context).edit().putBoolean(KEY_WIFI_ONLY, value).apply()
+    }
+
+    fun filenameTemplate(context: Context): String =
+        Templates.normalize(store(context).getString(KEY_TEMPLATE, Templates.DEFAULT))
+
+    fun setFilenameTemplate(context: Context, pattern: String) {
+        store(context).edit().putString(KEY_TEMPLATE, Templates.normalize(pattern)).apply()
+    }
+
+    fun subtitleLangs(context: Context): Set<String> =
+        store(context).getStringSet(KEY_SUB_LANGS, emptySet())?.toSet() ?: emptySet()
+
+    fun setSubtitleLangs(context: Context, langs: Set<String>) {
+        store(context).edit().putStringSet(KEY_SUB_LANGS, langs.toSet()).apply()
+    }
+
+    fun subtitleEmbed(context: Context): Boolean = store(context).getBoolean(KEY_SUB_EMBED, true)
+
+    fun setSubtitleEmbed(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_SUB_EMBED, value).apply()
+    }
+
+    fun audioContainer(context: Context): String =
+        store(context).getString(KEY_AUDIO_CONTAINER, "mp3")?.ifBlank { "mp3" } ?: "mp3"
+
+    fun setAudioContainer(context: Context, container: String) {
+        store(context).edit().putString(KEY_AUDIO_CONTAINER, container).apply()
+    }
+}
+
+/** Subtitle languages the last previewed video offers, so the settings picker can list them. */
+object SubtitleChoices {
+    private val _languages = MutableStateFlow<List<String>>(emptyList())
+    val languages: StateFlow<List<String>> = _languages
+
+    fun update(langs: List<String>) {
+        _languages.value = langs.distinct().sorted()
     }
 }

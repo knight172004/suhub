@@ -37,6 +37,7 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit) {
         EngineCard()
         StorageCard()
         DownloadToolsCard()
+        FilenameCard()
         HistoryCard()
         SettingsCard(light, onLightChange)
         AboutCard()

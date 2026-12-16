@@ -6,20 +6,39 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Reads a link with yt-dlp's -J and keeps what the result card shows. */
+/** What a pasted link turns out to be. */
+sealed class LinkProbeResult {
+    data class Single(val preview: Preview) : LinkProbeResult()
+    data class Playlist(val info: PlaylistInfo) : LinkProbeResult()
+}
+
+/** Reads a link with yt-dlp's -J and keeps what the result card and pickers show. */
 object PreviewReader {
     const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    fun read(context: Context, url: String): Preview? {
+    /** A flat read so a playlist answers with its entries without resolving each video. */
+    fun probe(context: Context, url: String): LinkProbeResult? {
         val request = YoutubeDLRequest(url)
         request.addOption("-J")
+        request.addOption("--flat-playlist")
         request.addOption("--no-warnings")
-        request.addOption("--no-playlist")
         request.addOption("--user-agent", USER_AGENT)
         val response = YoutubeDL.getInstance().execute(request, null, null)
-        return parse(url, response.out)
+        return parseResult(url, response.out)
+    }
+
+    fun read(context: Context, url: String): Preview? = when (val result = probe(context, url)) {
+        is LinkProbeResult.Single -> result.preview
+        is LinkProbeResult.Playlist -> null
+        null -> null
+    }
+
+    fun parseResult(url: String, json: String): LinkProbeResult? {
+        PlaylistParse.parse(json, url)?.let { return LinkProbeResult.Playlist(it) }
+        val preview = parse(url, json) ?: return null
+        return LinkProbeResult.Single(preview)
     }
 
     fun parse(url: String, json: String): Preview? {
@@ -30,31 +49,9 @@ object PreviewReader {
             if (first != null) root = first
         }
 
-        val formats = root.optJSONArray("formats")
-        var bestHeight = -1
-        var bestSize = 0L
-        var bestFormatId: String? = null
-
-        if (formats != null) {
-            for (i in 0 until formats.length()) {
-                val f = formats.optJSONObject(i) ?: continue
-                val ext = f.optString("ext", "")
-                if (ext.isEmpty() || ext == "mhtml" || ext == "storyboard") continue
-                val vcodec = f.optString("vcodec", "none")
-                val acodec = f.optString("acodec", "none")
-                val hasVideo = vcodec.isNotEmpty() && vcodec != "none"
-                val hasAudio = acodec.isNotEmpty() && acodec != "none"
-                if (!hasVideo || !hasAudio) continue
-                val height = f.optInt("height", 0)
-                val size = sizeOf(f)
-                if (height > bestHeight || (height == bestHeight && size > bestSize)) {
-                    bestHeight = height
-                    bestSize = size
-                    bestFormatId = f.optString("format_id", "").ifBlank { null }
-                }
-            }
-        }
-
+        val formats = MediaFormats.parse(root)
+        val best = MediaFormats.bestVideo(formats)
+        var bestSize = best?.sizeBytes ?: 0L
         if (bestSize <= 0L) bestSize = root.optLong("filesize_approx", 0L)
         val title = root.optString("title", "").ifBlank { url }
         val channel = listOf("uploader", "channel", "creator")
@@ -68,15 +65,31 @@ object PreviewReader {
             durationSec = root.optDouble("duration", 0.0).toLong(),
             sizeBytes = bestSize,
             thumbUrl = thumbOf(root),
-            bestFormatId = bestFormatId
+            bestFormatId = best?.selector,
+            formats = formats,
+            subtitleLangs = subtitleLangs(root)
         )
     }
 
-    private fun sizeOf(f: JSONObject): Long {
-        val exact = f.optLong("filesize", 0L)
-        if (exact > 0L) return exact
-        val approx = f.optLong("filesize_approx", 0L)
-        return if (approx > 0L) approx else 0L
+    private fun subtitleLangs(root: JSONObject): List<String> {
+        val out = LinkedHashSet<String>()
+        val manual = root.optJSONObject("subtitles")
+        val auto = root.optJSONObject("automatic_captions")
+        if (manual != null) {
+            val keys = manual.keys()
+            while (keys.hasNext()) {
+                val key = keys.next().trim()
+                if (key.isNotEmpty() && key != "live_chat") out.add(key)
+            }
+        }
+        if (auto != null) {
+            val keys = auto.keys()
+            while (keys.hasNext()) {
+                val key = keys.next().trim()
+                if (key.isNotEmpty() && key != "live_chat") out.add(key)
+            }
+        }
+        return out.toList().sorted()
     }
 
     private fun thumbOf(root: JSONObject): String? {

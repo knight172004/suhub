@@ -32,6 +32,8 @@ object QueueCodec {
             o.put("cookieHost", task.cookieHost)
             o.put("direct", task.direct)
             if (task.fallbackUrl != null) o.put("fallbackUrl", task.fallbackUrl) else o.put("fallbackUrl", JSONObject.NULL)
+            o.put("audioContainer", task.audioContainer)
+            o.put("quality", task.quality)
             o.put("createdAt", task.createdAt)
             o.put("finishedAt", task.finishedAt)
             arr.put(o)
@@ -87,6 +89,8 @@ object QueueCodec {
                         cookieHost = o.optString("cookieHost", ""),
                         direct = o.optBoolean("direct", false),
                         fallbackUrl = if (o.isNull("fallbackUrl")) null else o.optString("fallbackUrl", "").ifEmpty { null },
+                        audioContainer = o.optString("audioContainer", "mp3").ifBlank { "mp3" },
+                        quality = o.optString("quality", ""),
                         createdAt = o.optLong("createdAt", 0L),
                         finishedAt = o.optLong("finishedAt", 0L)
                     )
