@@ -232,5 +232,37 @@ object BrowserStore {
         save(context, root)
     }
 
+    @Synchronized
+    fun sites(context: Context): List<String> {
+        val out = ArrayList<String>()
+        val arr = load(context).optJSONArray("sites") ?: return out
+        for (i in 0 until arr.length()) {
+            val h = arr.optString(i, "").trim().lowercase(Locale.US)
+            if (h.isNotEmpty()) out.add(h)
+        }
+        return out
+    }
+
+    @Synchronized
+    fun addSite(context: Context, host: String) {
+        val clean = host.trim().lowercase(Locale.US).trimEnd('.')
+        if (clean.isEmpty()) return
+        val root = load(context)
+        val list = ArrayList<String>()
+        val arr = root.optJSONArray("sites")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val h = arr.optString(i, "")
+                if (h.isNotEmpty() && h != clean && !list.contains(h)) list.add(h)
+            }
+        }
+        list.add(clean)
+        while (list.size > 200) list.removeAt(0)
+        val out = JSONArray()
+        list.forEach { out.put(it) }
+        root.put("sites", out)
+        save(context, root)
+    }
+
     fun hostKey(url: String): String = BrowserUrl.hostOf(url).lowercase(Locale.US)
 }

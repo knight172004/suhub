@@ -21,6 +21,9 @@ object Prefs {
     private const val KEY_DOWNLOAD_TREE = "download_tree_uri"
     private const val KEY_PRIVATE_FOLDER = "private_downloads"
     private const val KEY_PRIVATE_MARKER = "private_marker_created"
+    private const val KEY_UA_CUSTOM = "ua_custom"
+    private const val KEY_DESKTOP = "desktop_mode"
+    private const val KEY_FP_NOISE = "fingerprint_noise"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -129,6 +132,26 @@ object Prefs {
 
     fun setPrivateMarkerCreated(context: Context, value: Boolean) {
         store(context).edit().putBoolean(KEY_PRIVATE_MARKER, value).apply()
+    }
+
+    /** Custom browser user agent; blank means the WebView default. */
+    fun customUserAgent(context: Context): String =
+        store(context).getString(KEY_UA_CUSTOM, "")?.trim().orEmpty()
+
+    fun setCustomUserAgent(context: Context, value: String) {
+        store(context).edit().putString(KEY_UA_CUSTOM, value.trim()).apply()
+    }
+
+    fun desktopMode(context: Context): Boolean = store(context).getBoolean(KEY_DESKTOP, false)
+
+    fun setDesktopMode(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_DESKTOP, value).apply()
+    }
+
+    fun fingerprintNoise(context: Context): Boolean = store(context).getBoolean(KEY_FP_NOISE, false)
+
+    fun setFingerprintNoise(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_FP_NOISE, value).apply()
     }
 
     fun snapshot(context: Context): BackupCodec.Settings = BackupCodec.Settings(
