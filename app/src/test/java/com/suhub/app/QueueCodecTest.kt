@@ -25,7 +25,13 @@ class QueueCodecTest {
                     error = "network",
                     fileUri = null,
                     fileName = "",
-                    sizeBytes = 12345
+                    sizeBytes = 12345,
+                    referer = "https://example.com/watch",
+                    userAgent = "Agent/1",
+                    cookie = "sid=1",
+                    cookieHost = "example.com",
+                    direct = false,
+                    fallbackUrl = "https://cdn.example.com/v.mp4"
                 ),
                 Task(
                     id = "t2",
