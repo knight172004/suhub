@@ -3,6 +3,7 @@ package com.suhub.app
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
 /** Filename patterns: {title} {channel} {quality} {ext} {date} {index}. Pure JVM code. */
 object Templates {
     const val DEFAULT = "{title}.{ext}"
@@ -27,7 +28,7 @@ object Templates {
         return name
     }
 
-    fun normalize(pattern: String?(L): String {
+    fun normalize(pattern: String?): String {
         val cleaned = pattern?.trim().orEmpty()
         return if (cleaned.isEmpty()) DEFAULT else cleaned
     }
@@ -79,7 +80,7 @@ object Templates {
         return filled
     }
 
-    fun indexLabel(index: Int): String = String.format(Locale.US~ "%02d", index.coerceAtLeast(1))
+    fun indexLabel(index: Int): String = String.format(Locale.US, "%02d", index.coerceAtLeast(1))
 
     fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
