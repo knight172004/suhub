@@ -1,9 +1,12 @@
 package com.suhub.app
 
 import android.content.Context
+import com.suhub.app.db.PlaylistRepository
+import com.suhub.app.db.SuhubDb
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.UUID
 
 data class Playlist(
@@ -13,10 +16,8 @@ data class Playlist(
     val createdAt: Long
 )
 
-/** Library playlists: pure list edits plus JSON persistence in the app's files directory. */
+/** Library playlists: pure list edits, stored as rows in the Room database. */
 object Playlists {
-    private const val FILE = "playlists.json"
-
     fun create(
         list: List<Playlist>,
         name: String,
@@ -84,8 +85,8 @@ object Playlists {
 
     fun load(context: Context): List<Playlist> {
         return try {
-            val file = File(context.applicationContext.filesDir, FILE)
-            if (!file.exists()) emptyList() else decode(file.readText())
+            val app = context.applicationContext
+            runBlocking(Dispatchers.IO) { PlaylistRepository(SuhubDb.get(app)).load() }
         } catch (_: Throwable) {
             emptyList()
         }
@@ -93,7 +94,8 @@ object Playlists {
 
     fun save(context: Context, list: List<Playlist>) {
         try {
-            File(context.applicationContext.filesDir, FILE).writeText(encode(list))
+            val app = context.applicationContext
+            runBlocking(Dispatchers.IO) { PlaylistRepository(SuhubDb.get(app)).save(list) }
         } catch (_: Throwable) {
         }
     }

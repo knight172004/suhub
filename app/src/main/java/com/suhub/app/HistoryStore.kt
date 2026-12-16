@@ -1,14 +1,16 @@
 package com.suhub.app
 
 import android.content.Context
+import com.suhub.app.db.DownloadHistoryRepository
+import com.suhub.app.db.SuhubDb
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
-/** Completed downloads, newest last in the file. Kept separately from the queue so clearing it leaves files alone. */
+/** Completed downloads, newest last in the list. Kept separately from the queue so clearing it leaves files alone. */
 object HistoryStore {
-    private const val FILE = "history.json"
-    private const val MAX = 300
+    const val MAX = 300
     const val MAX_AGE_MS = 30L * 24L * 60L * 60L * 1000L
 
     data class Entry(
@@ -64,18 +66,8 @@ object HistoryStore {
     @Synchronized
     fun add(context: Context, task: Task) {
         try {
-            val file = File(context.applicationContext.filesDir, FILE)
-            val current = if (file.isFile) decode(Vault.readText(file)) else emptyList()
-            val entry = Entry(
-                id = task.id,
-                url = task.url,
-                title = task.title,
-                fileName = task.fileName,
-                sizeBytes = task.sizeBytes,
-                time = if (task.finishedAt > 0L) task.finishedAt else System.currentTimeMillis()
-            )
-            val next = (current.filterNot { it.id == entry.id } + entry).takeLast(MAX)
-            Vault.writeText(file, encode(next))
+            val app = context.applicationContext
+            runBlocking(Dispatchers.IO) { DownloadHistoryRepository(SuhubDb.get(app)).add(task) }
         } catch (_: Throwable) {
         }
     }
@@ -83,8 +75,8 @@ object HistoryStore {
     @Synchronized
     fun list(context: Context): List<Entry> {
         return try {
-            val file = File(context.applicationContext.filesDir, FILE)
-            if (file.isFile) decode(Vault.readText(file)) else emptyList()
+            val app = context.applicationContext
+            runBlocking(Dispatchers.IO) { DownloadHistoryRepository(SuhubDb.get(app)).list() }
         } catch (_: Throwable) {
             emptyList()
         }
@@ -97,11 +89,8 @@ object HistoryStore {
     @Synchronized
     fun prune(context: Context, now: Long = System.currentTimeMillis()) {
         try {
-            val file = File(context.applicationContext.filesDir, FILE)
-            if (!file.isFile) return
-            val current = decode(Vault.readText(file))
-            val kept = pruned(current, now)
-            if (kept.size != current.size) Vault.writeText(file, encode(kept))
+            val app = context.applicationContext
+            runBlocking(Dispatchers.IO) { DownloadHistoryRepository(SuhubDb.get(app)).prune(now) }
         } catch (_: Throwable) {
         }
     }
@@ -109,8 +98,8 @@ object HistoryStore {
     @Synchronized
     fun clear(context: Context) {
         try {
-            val file = File(context.applicationContext.filesDir, FILE)
-            if (file.exists()) file.delete()
+            val app = context.applicationContext
+            runBlocking(Dispatchers.IO) { DownloadHistoryRepository(SuhubDb.get(app)).clear() }
         } catch (_: Throwable) {
         }
     }
