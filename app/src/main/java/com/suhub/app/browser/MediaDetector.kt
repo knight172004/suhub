@@ -1,0 +1,616 @@
+package com.suhub.app.browser
+
+import android.content.Context
+import android.webkit.CookieManager
+import com.suhub.app.DownloadService
+import com.suhub.app.Duplicates
+import com.suhub.app.Files
+import com.suhub.app.Mode
+import com.suhub.app.Prefs
+import com.suhub.app.PreviewReader
+import com.suhub.app.Queue
+import com.suhub.app.Task
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Collections
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+data class DetectedResource(
+    val id: String,
+    val url: String,
+    val pageUrl: String,
+    val siteHost: String,
+    val title: String,
+    val kind: ResourceKind,
+    val format: String,
+    val resolution: String = "",
+    val durationSec: Long = 0L,
+    val codec: String = "",
+    val bitrateKbps: Int = 0,
+    val sizeBytes: Long = 0L,
+    val sourceHost: String = "",
+    val origin: ResourceOrigin = ResourceOrigin.REQUEST,
+    val variants: List<MediaVariant> = emptyList(),
+    val groupKey: String = "",
+    val referer: String = "",
+    val userAgent: String = "",
+    val cookie: String = "",
+    val cookieHost: String = "",
+    val drm: String = "",
+    val refusal: String = "",
+    val addedAt: Long = 0L
+)
+
+data class RequestRecord(
+    val url: String,
+    val siteHost: String,
+    val host: String,
+    val kind: String,
+    val adTracker: Boolean,
+    val time: Long
+)
+
+data class QueueOutcome(val added: Int, val skipped: Int, val refused: Int)
+
+/** Per-site media detection store feeding the media panel, network inspection and the one central queue. */
+object MediaDetector {
+    private const val MAX_RESOURCES = 250
+    private const val MAX_REQUESTS_PER_SITE = 300
+    private const val MAX_REQUESTS_TOTAL = 1200
+    private const val MANIFEST_LIMIT = 400_000
+    private const val PROBE_TIMEOUT_MS = 10_000
+
+    private val _resources = MutableStateFlow<List<DetectedResource>>(emptyList())
+    val resources: StateFlow<List<DetectedResource>> = _resources
+
+    private val _requests = MutableStateFlow<List<RequestRecord>>(emptyList())
+    val requests: StateFlow<List<RequestRecord>> = _requests
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private val fetched: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    fun isEnabled(context: Context, host: String): Boolean =
+        Prefs.browserDetect(context) && SitePerms.detect(context, host)
+
+    /** Every request the browser makes: recorded for the network screen, and media ones become resources. */
+    fun onRequest(
+        context: Context,
+        url: String,
+        accept: String?,
+        pageUrl: String,
+        pageTitle: String,
+        isPrivate: Boolean,
+        blockedHosts: Set<String>,
+        userAgent: String
+    ) {
+        if (!BrowserUrl.isHttp(url)) return
+        val app = context.applicationContext
+        val site = BrowserUrl.hostOf(pageUrl)
+        if (site.isEmpty()) return
+        if (MediaClassifier.isHlsSegment(url)) return
+        val host = BrowserUrl.hostOf(url)
+        val ad = MediaDetect.isAdOrTracker(url, host, blockedHosts)
+        val kind = MediaDetect.kindFor(url, accept)
+        recordRequest(site, RequestRecord(url, site, host, kind?.label ?: "Request", ad, System.currentTimeMillis()))
+        if (ad) return
+        if (!isEnabled(app, site)) return
+        if (kind != ResourceKind.VIDEO && kind != ResourceKind.AUDIO) return
+        addResourceStart(app, url, pageUrl, pageTitle, kind, MediaDetect.originFor(url), isPrivate, userAgent)
+    }
+
+    fun onPageUrl(
+        context: Context,
+        url: String,
+        pageUrl: String,
+        pageTitle: String,
+        userAgent: String,
+        isPrivate: Boolean,
+        origin: ResourceOrigin = ResourceOrigin.SCRIPT
+    ) {
+        if (!BrowserUrl.isHttp(url)) return
+        val app = context.applicationContext
+        val site = BrowserUrl.hostOf(pageUrl)
+        if (site.isEmpty() || !isEnabled(app, site)) return
+        if (MediaClassifier.isHlsSegment(url)) return
+        val kind = MediaDetect.kindFor(url) ?: return
+        if (MediaDetect.isAdOrTracker(url)) return
+        val realOrigin = when {
+            MediaDetect.isManifest(url) -> MediaDetect.originFor(url)
+            kind == ResourceKind.IMAGE || kind == ResourceKind.OTHER -> ResourceOrigin.SCRIPT
+            else -> origin
+        }
+        addResourceStart(app, url, pageUrl, pageTitle, kind, realOrigin, isPrivate, userAgent)
+    }
+
+    /** Page title, media element duration and video size reported by the injected page script. */
+    fun onPageMeta(context: Context, pageUrl: String, raw: String, userAgent: String, isPrivate: Boolean) {
+        val app = context.applicationContext
+        val site = BrowserUrl.hostOf(pageUrl)
+        if (site.isEmpty() || !isEnabled(app, site)) return
+        val obj = try {
+            JSONObject(raw)
+        } catch (_: Throwable) {
+            return
+        }
+        val title = obj.optString("t", "").trim()
+        val elements = ArrayList<Array<Any>>()
+        val arr = obj.optJSONArray("m")
+        if (arr != null) {
+            for (i in 0 until minOf(arr.length(), 12)) {
+                val o = arr.optJSONObject(i) ?: continue
+                val u = o.optString("u", "").trim()
+                if (!BrowserUrl.isHttp(u)) continue
+                val d = o.optLong("d", 0L)
+                val w = o.optInt("w", 0)
+                val h = o.optInt("h", 0)
+                val res = if (w > 0 && h > 0) w.toString() + "x" + h else ""
+                elements.add(arrayOf(u, d, res))
+            }
+        }
+        synchronized(this) {
+            val list = ArrayList(_resources.value)
+            var changed = false
+            if (title.isNotBlank()) {
+                for (i in list.indices) {
+                    val r = list[i]
+                    if (r.pageUrl != pageUrl) continue
+                    val suffix = r.title.substringAfter(" · ", "")
+                    val wanted = title + " · " + suffix
+                    if (r.title != wanted) {
+                        list[i] = r.copy(title = wanted)
+                        changed = true
+                    }
+                }
+            }
+            elements.forEach { item ->
+                val u = item[0] as String
+                val d = item[1] as Long
+                val res = item[2] as String
+                val idx = list.indexOfFirst { it.url == u }
+                if (idx >= 0) {
+                    val r = list[idx]
+                    val newRes = if (res.isNotBlank()) res else r.resolution
+                    val newDur = if (d > 0L) d else r.durationSec
+                    if (newRes != r.resolution || newDur != r.durationSec) {
+                        list[idx] = r.copy(resolution = newRes, durationSec = newDur)
+                        changed = true
+                    }
+                }
+            }
+            if (changed) _resources.value = list
+        }
+        elements.forEach { item ->
+            val u = item[0] as String
+            val d = item[1] as Long
+            val res = item[2] as String
+            if (_resources.value.none { it.url == u }) {
+                val kind = MediaDetect.kindFor(u) ?: return@forEach
+                if (MediaDetect.isAdOrTracker(u)) return@forEach
+                addResourceStart(app, u, pageUrl, title, kind, MediaDetect.originFor(u), isPrivate, userAgent)
+                if (d > 0L || res.isNotBlank()) {
+                    updateUrl(u) {
+                        it.copy(durationSec = if (d > 0L) d else it.durationSec, resolution = res.ifBlank { it.resolution })
+                    }
+                }
+            }
+        }
+    }
+
+    private fun addResourceStart(
+        app: Context,
+        url: String,
+        pageUrl: String,
+        pageTitle: String,
+        kind: ResourceKind,
+        origin: ResourceOrigin,
+        isPrivate: Boolean,
+        userAgent: String
+    ) {
+        val res = buildResource(app, url, pageUrl, pageTitle, kind, origin, isPrivate, userAgent)
+        addOrUpdate(res)
+        if (MediaDetect.isManifest(url)) {
+            scheduleManifest(app, res)
+        } else if (kind == ResourceKind.VIDEO || kind == ResourceKind.AUDIO) {
+            scheduleHead(app, res)
+        }
+    }
+
+    private fun buildResource(
+        app: Context,
+        url: String,
+        pageUrl: String,
+        pageTitle: String,
+        kind: ResourceKind,
+        origin: ResourceOrigin,
+        isPrivate: Boolean,
+        userAgent: String
+    ): DetectedResource {
+        val cookie = if (isPrivate) "" else try {
+            CookieManager.getInstance().getCookie(url).orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        val fileName = MediaClassifier.nameOf(url)
+        val title = if (pageTitle.isBlank()) fileName else pageTitle.trim() + " · " + fileName
+        return DetectedResource(
+            id = UUID.randomUUID().toString(),
+            url = url,
+            pageUrl = pageUrl,
+            siteHost = BrowserUrl.hostOf(pageUrl),
+            title = title,
+            kind = kind,
+            format = MediaDetect.formatOf(url),
+            sourceHost = BrowserUrl.hostOf(url),
+            origin = origin,
+            groupKey = MediaDetect.groupKey(url),
+            referer = pageUrl,
+            userAgent = userAgent,
+            cookie = cookie,
+            cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(url) else "",
+            refusal = MediaDetect.refusalFor(url),
+            addedAt = System.currentTimeMillis()
+        )
+    }
+
+    @Synchronized
+    private fun addOrUpdate(res: DetectedResource) {
+        val current = _resources.value
+        val index = current.indexOfFirst { it.url == res.url }
+        if (index >= 0) {
+            val old = current[index]
+            val merged = res.copy(
+                id = old.id,
+                variants = if (res.variants.isNotEmpty()) res.variants else old.variants,
+                resolution = res.resolution.ifBlank { old.resolution },
+                durationSec = if (res.durationSec > 0L) res.durationSec else old.durationSec,
+                bitrateKbps = if (res.bitrateKbps > 0) res.bitrateKbps else old.bitrateKbps,
+                codec = res.codec.ifBlank { old.codec },
+                sizeBytes = if (res.sizeBytes > 0L) res.sizeBytes else old.sizeBytes,
+                drm = res.drm.ifBlank { old.drm },
+                refusal = res.refusal.ifBlank { old.refusal },
+                addedAt = old.addedAt
+            )
+            _resources.value = ArrayList(current).also { it[index] = merged }
+            return
+        }
+        if (res.groupKey.isNotBlank() && (res.kind == ResourceKind.VIDEO || res.kind == ResourceKind.AUDIO)) {
+            val stale = current.indexOfFirst {
+                it.siteHost == res.siteHost && it.groupKey == res.groupKey && it.kind == res.kind &&
+                    it.format == res.format &&
+                    (it.refusal == MediaDetect.REFUSE_AUTH || it.refusal == MediaDetect.REFUSE_EXPIRED)
+            }
+            if (stale >= 0) {
+                val old = current[stale]
+                _resources.value = ArrayList(current).also { it[stale] = res.copy(id = old.id, addedAt = old.addedAt) }
+                return
+            }
+        }
+        val list = ArrayList(current)
+        list.add(0, res)
+        while (list.size > MAX_RESOURCES) list.removeAt(list.size - 1)
+        _resources.value = list
+    }
+
+    @Synchronized
+    private fun updateUrl(url: String, block: (DetectedResource) -> DetectedResource) {
+        val current = _resources.value
+        val index = current.indexOfFirst { it.url == url }
+        if (index < 0) return
+        _resources.value = ArrayList(current).also { it[index] = block(it[index]) }
+    }
+
+    @Synchronized
+    private fun updateId(id: String, block: (DetectedResource) -> DetectedResource) {
+        val current = _resources.value
+        val index = current.indexOfFirst { it.id == id }
+        if (index < 0) return
+        _resources.value = ArrayList(current).also { it[index] = block(it[index]) }
+    }
+
+    @Synchronized
+    private fun recordRequest(site: String, rec: RequestRecord) {
+        val all = ArrayList(_requests.value)
+        val sameSite = all.filter { it.siteHost == site }
+        if (sameSite.size >= MAX_REQUESTS_PER_SITE) {
+            val oldest = sameSite.minByOrNull { it.time }
+            if (oldest != null) all.remove(oldest)
+        }
+        all.add(rec)
+        while (all.size > MAX_REQUESTS_TOTAL) all.removeAt(0)
+        _requests.value = all
+    }
+
+    private fun scheduleManifest(app: Context, res: DetectedResource) {
+        if (!fetched.add("manifest:" + res.url)) return
+        worker.execute {
+            try {
+                val probe = probeManifest(res) ?: return@execute
+                updateUrl(res.url) { old -> mergeManifest(old, probe) }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private class ManifestProbe(val info: ManifestInfo, val sizeBytes: Long)
+
+    private fun probeManifest(res: DetectedResource): ManifestProbe? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(res.url).openConnection() as? HttpURLConnection ?: return null
+            conn.connectTimeout = PROBE_TIMEOUT_MS
+            conn.readTimeout = PROBE_TIMEOUT_MS
+            conn.instanceFollowRedirects = true
+            conn.requestMethod = "GET"
+            applyHeaders(conn, res)
+            val status = conn.responseCode
+            if (status == 401 || status == 403) {
+                return ManifestProbe(ManifestInfo(refusal = MediaDetect.REFUSE_AUTH), 0L)
+            }
+            if (status == 404 || status == 410) {
+                return ManifestProbe(ManifestInfo(refusal = MediaDetect.REFUSE_EXPIRED), 0L)
+            }
+            if (status !in 200..299) return null
+            val contentType = conn.contentType.orEmpty().lowercase(Locale.US)
+            val text = conn.inputStream.use { readLimited(it) }
+            val head = text.trimStart().take(64).lowercase(Locale.US)
+            if (contentType.contains("text/html") || head.startsWith("<!doctype html") || head.startsWith("<html")) {
+                return ManifestProbe(ManifestInfo(refusal = MediaDetect.REFUSE_NOT_STREAM), 0L)
+            }
+            val info = if (MediaDetect.isHls(res.url)) {
+                MediaDetect.parseHls(text, res.url)
+            } else {
+                MediaDetect.parseDash(text, res.url)
+            }
+            val refusal = when {
+                info.refusal.isNotBlank() -> info.refusal
+                info.drm.isNotBlank() -> info.drm
+                else -> MediaDetect.refusalFor(res.url, text, status)
+            }
+            ManifestProbe(info.copy(refusal = refusal), conn.contentLengthLong.coerceAtLeast(0L))
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun readLimited(input: InputStream): String {
+        val buf = ByteArray(16 * 1024)
+        val out = ByteArrayOutputStream()
+        var total = 0
+        while (total < MANIFEST_LIMIT) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+
+    private fun mergeManifest(old: DetectedResource, probe: ManifestProbe): DetectedResource {
+        val info = probe.info
+        val videos = info.variants.filter { !it.audioOnly }
+        val top = videos.maxByOrNull { it.bandwidthKbps }
+        val height = top?.height ?: 0
+        val width = top?.width ?: 0
+        val resolution = when {
+            width > 0 && height > 0 -> width.toString() + "x" + height
+            height > 0 -> height.toString() + "p"
+            else -> old.resolution
+        }
+        val refused = info.refusal.ifBlank { info.drm }
+        return old.copy(
+            variants = if (info.variants.isNotEmpty()) info.variants else old.variants,
+            durationSec = if (info.durationSec > 0L) info.durationSec else old.durationSec,
+            resolution = resolution,
+            bitrateKbps = if (top != null && top.bandwidthKbps > 0) top.bandwidthKbps else old.bitrateKbps,
+            codec = top?.codecs.orEmpty().ifBlank { old.codec },
+            sizeBytes = if (old.sizeBytes > 0L) old.sizeBytes else probe.sizeBytes,
+            drm = info.drm.ifBlank { old.drm },
+            refusal = refused
+        )
+    }
+
+    private fun scheduleHead(app: Context, res: DetectedResource) {
+        if (!fetched.add("head:" + res.url)) return
+        worker.execute {
+            try {
+                val size = probeHead(res)
+                if (size > 0L) updateUrl(res.url) { old -> if (old.sizeBytes > 0L) old else old.copy(sizeBytes = size) }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun probeHead(res: DetectedResource): Long {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(res.url).openConnection() as? HttpURLConnection ?: return 0L
+            conn.connectTimeout = PROBE_TIMEOUT_MS
+            conn.readTimeout = PROBE_TIMEOUT_MS
+            conn.instanceFollowRedirects = true
+            conn.requestMethod = "HEAD"
+            applyHeaders(conn, res)
+            val status = conn.responseCode
+            if (status !in 200..299) return 0L
+            conn.contentLengthLong.coerceAtLeast(0L)
+        } catch (_: Throwable) {
+            0L
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun applyHeaders(conn: HttpURLConnection, res: DetectedResource) {
+        conn.setRequestProperty("User-Agent", res.userAgent.ifBlank { PreviewReader.USER_AGENT })
+        if (res.referer.isNotBlank()) conn.setRequestProperty("Referer", res.referer)
+        val live = try {
+            CookieManager.getInstance().getCookie(res.url).orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        val cookie = live.ifBlank { res.cookie }
+        val scoped = HeaderScope.cookieFor(res.cookieHost, res.url, cookie)
+        if (scoped.isNotBlank()) conn.setRequestProperty("Cookie", scoped)
+    }
+
+    /** Re-reads a refused link with the page's current cookies after the page was reloaded. */
+    fun refreshResource(context: Context, id: String) {
+        val res = _resources.value.firstOrNull { it.id == id } ?: return
+        val live = try {
+            CookieManager.getInstance().getCookie(res.url).orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        val fresh = res.copy(cookie = live.ifBlank { res.cookie }, refusal = "", drm = "")
+        updateId(id) { fresh }
+        fetched.remove("manifest:" + res.url)
+        fetched.remove("head:" + res.url)
+        val app = context.applicationContext
+        if (MediaDetect.isManifest(res.url)) {
+            scheduleManifest(app, fresh)
+        } else {
+            scheduleHead(app, fresh)
+        }
+    }
+
+    @Synchronized
+    fun clearAll() {
+        _resources.value = emptyList()
+        _requests.value = emptyList()
+        fetched.clear()
+    }
+
+    @Synchronized
+    fun clearSite(host: String) {
+        _resources.value = _resources.value.filterNot { it.siteHost == host }
+        _requests.value = _requests.value.filterNot { it.siteHost == host }
+    }
+
+    fun remove(id: String) {
+        _resources.value = _resources.value.filterNot { it.id == id }
+    }
+
+    fun defaultVariant(r: DetectedResource): MediaVariant? {
+        val videos = r.variants.filter { !it.audioOnly }
+        return videos.maxWithOrNull(compareBy<MediaVariant> { it.height }.thenBy { it.bandwidthKbps })
+            ?: r.variants.firstOrNull { it.audioOnly }
+    }
+
+    fun queueSelected(
+        context: Context,
+        selected: List<DetectedResource>,
+        chosenVariants: Map<String, String>,
+        customFileName: String = ""
+    ): QueueOutcome {
+        val now = System.currentTimeMillis()
+        val tasks = ArrayList<Task>()
+        val usedNames = HashSet<String>()
+        var refused = 0
+        val total = selected.size
+        selected.forEachIndexed { index, r ->
+            val refusal = r.refusal.ifBlank { MediaDetect.refusalFor(r.url) }
+            if (refusal.isNotBlank()) {
+                refused++
+                return@forEachIndexed
+            }
+            val chosen = r.variants.firstOrNull { it.id == chosenVariants[r.id] } ?: defaultVariant(r)
+            var url = r.url
+            var formatId: String? = null
+            var mode = if (r.kind == ResourceKind.AUDIO) Mode.AUDIO else Mode.VIDEO
+            var quality = r.resolution
+            if (chosen != null) {
+                if (chosen.audioOnly) {
+                    mode = Mode.AUDIO
+                    url = chosen.url
+                    formatId = chosen.selector.ifBlank { null }
+                    quality = "audio"
+                } else if (chosen.selector.isNotBlank()) {
+                    url = r.url
+                    formatId = chosen.selector
+                    quality = if (chosen.height > 0) chosen.height.toString() + "p" else chosen.bandwidthKbps.toString() + "k"
+                } else {
+                    url = chosen.url
+                    formatId = null
+                    quality = if (chosen.height > 0) chosen.height.toString() + "p" else r.resolution
+                }
+            }
+            val stream = MediaDetect.isManifest(url) || r.origin == ResourceOrigin.HLS || r.origin == ResourceOrigin.DASH
+            val ext = MediaDetect.extensionOf(url)
+            val rawName = when {
+                customFileName.isNotBlank() && total == 1 -> customFileName.trim()
+                customFileName.isNotBlank() -> {
+                    val trimmed = customFileName.trim()
+                    val stem = trimmed.substringBeforeLast('.', trimmed)
+                    stem + " " + String.format(Locale.US, "%02d", index + 1)
+                }
+                else -> r.title.substringAfter(" · ", r.title).ifBlank {
+                    MediaClassifier.nameOf(url).substringBeforeLast('.', "")
+                }
+            }
+            var name = ensureExtension(Files.safeName(rawName.ifBlank { "media" }), ext, stream, mode, r.kind)
+            if (!usedNames.add(name.lowercase(Locale.US))) {
+                val dot = name.lastIndexOf('.')
+                val stem = if (dot > 0) name.substring(0, dot) else name
+                val suffix = if (dot > 0) name.substring(dot) else ""
+                var n = 2
+                var candidate = stem + " (" + n + ")" + suffix
+                while (!usedNames.add(candidate.lowercase(Locale.US))) {
+                    n++
+                    candidate = stem + " (" + n + ")" + suffix
+                }
+                name = candidate
+            }
+            tasks.add(
+                Task(
+                    id = UUID.randomUUID().toString(),
+                    url = url,
+                    mode = mode,
+                    formatId = formatId,
+                    title = r.title,
+                    fileName = name,
+                    sizeBytes = r.sizeBytes,
+                    referer = r.referer.ifBlank { r.pageUrl },
+                    userAgent = r.userAgent,
+                    cookie = r.cookie,
+                    cookieHost = r.cookieHost,
+                    direct = !stream,
+                    quality = quality,
+                    createdAt = now
+                )
+            )
+        }
+        val fresh = Duplicates.filterNew(Queue.snapshot().tasks, tasks)
+        if (fresh.isNotEmpty()) {
+            Queue.addAll(fresh)
+            DownloadService.start(context)
+        }
+        return QueueOutcome(fresh.size, tasks.size - fresh.size, refused)
+    }
+
+    private fun ensureExtension(name: String, ext: String, stream: Boolean, mode: Mode, kind: ResourceKind): String {
+        if (name.contains('.')) return name
+        val fallback = when {
+            stream -> if (mode == Mode.AUDIO) "mp3" else "mp4"
+            ext.isNotBlank() -> ext
+            kind == ResourceKind.AUDIO -> "mp3"
+            kind == ResourceKind.IMAGE -> "jpg"
+            else -> "mp4"
+        }
+        return name + "." + fallback
+    }
+}

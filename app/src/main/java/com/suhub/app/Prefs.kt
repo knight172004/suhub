@@ -24,6 +24,7 @@ object Prefs {
     private const val KEY_UA_CUSTOM = "ua_custom"
     private const val KEY_DESKTOP = "desktop_mode"
     private const val KEY_FP_NOISE = "fingerprint_noise"
+    private const val KEY_DETECT = "browser_detect"
     private const val KEY_EQ_ENABLED = "equalizer_enabled"
     private const val KEY_EQ_PRESET = "equalizer_preset"
     private const val KEY_LOCK_ENABLED = "app_lock_enabled"
@@ -159,6 +160,12 @@ object Prefs {
 
     fun setFingerprintNoise(context: Context, value: Boolean) {
         store(context).edit().putBoolean(KEY_FP_NOISE, value).apply()
+    }
+
+    fun browserDetect(context: Context): Boolean = store(context).getBoolean(KEY_DETECT, true)
+
+    fun setBrowserDetect(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_DETECT, value).apply()
     }
 
     fun equalizerEnabled(context: Context): Boolean =

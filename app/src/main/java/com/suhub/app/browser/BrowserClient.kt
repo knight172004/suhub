@@ -22,6 +22,7 @@ interface BrowserHost {
     fun onMediaFound(tab: BrowserTab, item: MediaItem, pageUrl: String)
     fun injectPageScripts(web: WebView, tab: BrowserTab)
     fun fileLink(tab: BrowserTab, url: String, userAgent: String, disposition: String?, mime: String?, length: Long)
+    fun userAgentFor(tab: BrowserTab): String
     fun applySiteSettings(web: WebView?, url: String?)
 }
 
@@ -36,6 +37,19 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         val pageUrl = tab?.let { host.pageUrlOf(it) } ?: ""
         if (tab != null) {
             MediaClassifier.itemFor(url, pageUrl)?.let { item -> host.onMediaFound(tab, item, pageUrl) }
+            try {
+                MediaDetector.onRequest(
+                    host.appContext,
+                    url,
+                    request.requestHeaders?.get("Accept"),
+                    pageUrl,
+                    tab.title,
+                    tab.isPrivate,
+                    host.hostRules,
+                    host.userAgentFor(tab)
+                )
+            } catch (_: Throwable) {
+            }
         }
         val pageHost = BrowserUrl.hostOf(pageUrl)
         if (pageHost.isNotEmpty() && !SitePerms.images(host.appContext, pageHost) && isImageRequest(request, url)) {

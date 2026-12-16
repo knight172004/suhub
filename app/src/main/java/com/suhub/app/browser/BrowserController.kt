@@ -154,7 +154,8 @@ class BrowserController(private val context: Context) : BrowserHost {
             BrowserBridge(
                 onMedia = { raw -> onBridgeMedia(tab, raw) },
                 onReader = { raw -> onBridgeReader(raw) },
-                onSnapshot = { raw -> onBridgeSnapshot(tab, raw) }
+                onSnapshot = { raw -> onBridgeSnapshot(tab, raw) },
+                onMeta = { raw -> onBridgeMeta(tab, raw) }
             ),
             BRIDGE
         )
@@ -284,6 +285,10 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     override fun onMediaFound(tab: BrowserTab, item: MediaItem, pageUrl: String) {
         if (pageUrl.isNotBlank()) SniffStore.record(pageUrl, item)
+        try {
+            MediaDetector.onPageUrl(app, item.url, pageUrl, tab.title, uaForDetector(tab), tab.isPrivate)
+        } catch (_: Throwable) {
+        }
         onMain {
             val updated = MediaClassifier.addMedia(tab.media, item)
             if (updated.size != tab.media.size) tab.media = updated
@@ -304,9 +309,29 @@ class BrowserController(private val context: Context) : BrowserHost {
         val url = raw.trim()
         if (!BrowserUrl.isHttp(url)) return
         val page = pageUrls[tab.id] ?: ""
+        try {
+            MediaDetector.onPageUrl(app, url, page, tab.title, uaForDetector(tab), tab.isPrivate)
+        } catch (_: Throwable) {
+        }
         val item = MediaClassifier.itemFor(url, page) ?: return
         onMediaFound(tab, item, page)
     }
+
+    private fun onBridgeMeta(tab: BrowserTab, raw: String) {
+        val page = pageUrls[tab.id] ?: tab.url ?: ""
+        try {
+            MediaDetector.onPageMeta(app, page, raw, uaForDetector(tab), tab.isPrivate)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun uaForDetector(tab: BrowserTab): String = try {
+        UserAgentChoice.resolve(Prefs.desktopMode(app), Prefs.customUserAgent(app), defaultUa)
+    } catch (_: Throwable) {
+        defaultUa
+    }
+
+    override fun userAgentFor(tab: BrowserTab): String = uaForDetector(tab)
 
     private fun onBridgeReader(raw: String) {
         val page = ReaderExtract.parsePayload(raw)

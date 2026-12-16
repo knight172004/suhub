@@ -6,11 +6,17 @@ import android.webkit.JavascriptInterface
 class BrowserBridge(
     private val onMedia: (String) -> Unit,
     private val onReader: (String) -> Unit = {},
-    private val onSnapshot: (String) -> Unit = {}
+    private val onSnapshot: (String) -> Unit = {},
+    private val onMeta: (String) -> Unit = {}
 ) {
     @JavascriptInterface
     fun media(url: String?) {
         if (!url.isNullOrBlank() && url.length < 2048) onMedia(url)
+    }
+
+    @JavascriptInterface
+    fun meta(json: String?) {
+        if (!json.isNullOrBlank() && json.length < 200_000) onMeta(json)
     }
 
     @JavascriptInterface

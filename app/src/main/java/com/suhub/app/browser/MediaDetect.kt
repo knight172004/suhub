@@ -1,0 +1,440 @@
+package com.suhub.app.browser
+
+import java.net.URL
+import java.util.Locale
+
+enum class ResourceKind(val label: String) { VIDEO("Video"), AUDIO("Audio"), IMAGE("Image"), OTHER("Other") }
+
+enum class ResourceOrigin { HTML5, DIRECT, HLS, DASH, SCRIPT, REQUEST }
+
+data class MediaVariant(
+    val id: String,
+    val label: String,
+    val url: String,
+    val bandwidthKbps: Int = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val codecs: String = "",
+    val audioOnly: Boolean = false,
+    val selector: String = "",
+    val group: String = ""
+)
+
+data class PageResource(
+    val url: String,
+    val kind: ResourceKind,
+    val origin: ResourceOrigin,
+    val format: String
+)
+
+data class ManifestInfo(
+    val variants: List<MediaVariant> = emptyList(),
+    val durationSec: Long = 0L,
+    val drm: String = "",
+    val refusal: String = ""
+)
+
+/** Pure JVM media detection: classification, page extraction, HLS/DASH parsing, ad and DRM rules. */
+object MediaDetect {
+    const val REFUSE_DRM = "Protected by DRM. Suhub identifies it and never bypasses it."
+    const val REFUSE_AUTH = "This link needs the site's login. Sign in on the page, then refresh."
+    const val REFUSE_EXPIRED = "This link expired or is no longer available. Refresh the page and play it again."
+    const val REFUSE_NOT_STREAM = "The site returned a web page instead of a stream. Sign in or refresh, then play it again."
+    const val REFUSE_UNSUPPORTED = "This stream type is not supported."
+
+    private val videoExts = setOf("mp4", "m4v", "webm", "mkv", "mov", "3gp", "ts", "avi", "flv")
+    private val audioExts = setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "weba")
+    private val imageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "svg", "ico")
+    private val otherExts = setOf(
+        "zip", "pdf", "apk", "rar", "7z", "iso", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "srt", "vtt", "ass", "ssa"
+    )
+    private val unsupportedExts = setOf("ism", "isml", "f4m", "f4v")
+
+    private val trackerHosts = setOf(
+        "doubleclick.net", "googlesyndication.com", "google-analytics.com", "googletagmanager.com",
+        "googleadservices.com", "adservice.google.com", "connect.facebook.net", "scorecardresearch.com",
+        "taboola.com", "outbrain.com", "adsrvr.org", "criteo.com", "criteo.net", "amazon-adsystem.com",
+        "pubmatic.com", "quantserve.com", "moatads.com", "adnxs.com", "rubiconproject.com", "openx.net",
+        "adform.net", "smartadserver.com", "casalemedia.com", "3lift.com", "adsafeprotected.com",
+        "adsterra.com", "propellerads.com", "popads.net", "onclickads.net", "mgid.com",
+        "spotxchange.com", "teads.tv", "imasdk.googleapis.com", "hotjar.com", "mixpanel.com",
+        "segment.io", "segment.com", "amplitude.com", "branch.io", "appsflyer.com", "adjust.com"
+    )
+    private val trackerPathWords = listOf(
+        "/ads/", "/ad/", "/adv/", "/advert", "/banner", "/popunder", "/track", "/pixel", "/beacon",
+        "/analytics", "/telemetry", "/collect", "/impression"
+    )
+
+    fun extensionOf(url: String): String = MediaClassifier.extensionOf(url)
+
+    fun isManifest(url: String): Boolean {
+        val ext = extensionOf(url)
+        return ext == "m3u8" || ext == "mpd"
+    }
+
+    fun isHls(url: String): Boolean = extensionOf(url) == "m3u8"
+
+    fun isDash(url: String): Boolean = extensionOf(url) == "mpd"
+
+    fun formatOf(url: String): String {
+        val ext = extensionOf(url)
+        return when (ext) {
+            "m3u8" -> "HLS"
+            "mpd" -> "DASH"
+            "m4v" -> "MP4"
+            "m4a" -> "M4A"
+            else -> ext.uppercase(Locale.US)
+        }
+    }
+
+    fun kindFor(url: String, mime: String? = null): ResourceKind? {
+        val ext = extensionOf(url)
+        val ct = mime?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (ct.startsWith("video/") || ct.contains("mpegurl") || ct == "application/dash+xml") {
+            return ResourceKind.VIDEO
+        }
+        if (ct.startsWith("audio/")) return ResourceKind.AUDIO
+        if (ct.startsWith("image/")) return ResourceKind.IMAGE
+        return when {
+            ext == "m3u8" || ext == "mpd" || ext in videoExts -> ResourceKind.VIDEO
+            ext in audioExts -> ResourceKind.AUDIO
+            ext in imageExts -> ResourceKind.IMAGE
+            ext in otherExts -> ResourceKind.OTHER
+            else -> null
+        }
+    }
+
+    fun originFor(url: String, fromScript: Boolean = false): ResourceOrigin = when {
+        isHls(url) -> ResourceOrigin.HLS
+        isDash(url) -> ResourceOrigin.DASH
+        fromScript -> ResourceOrigin.SCRIPT
+        else -> ResourceOrigin.DIRECT
+    }
+
+    /** Base name without quality tokens, so video/audio/subtitle parts of one title group together. */
+    fun groupKey(url: String): String {
+        val clean = url.trim().substringBefore('#').substringBefore('?')
+        val file = clean.substringAfterLast('/')
+        val name = file.substringBeforeLast('.', file)
+        val quality = Regex(
+            """(?:^|[-_. ])(?:\d{3,4}p|\d{3,4}x\d{3,4}|4k|8k|hdr|hdr10|h264|h265|hevc|vp9|av1|aac|dash|hls|audio|video|master|playlist|index|subs|subtitle|subtitles|sub|cc|en|ar|eng|ara|english|arabic)(?=[-_. ]|$)"""
+        )
+        var base = name.lowercase(Locale.US)
+        repeat(4) { base = quality.replace(base, "") }
+        base = base.replace(Regex("""[-_. ]+\d+$"""), "").replace(Regex("""[^a-z0-9\u0600-\u06ff]+"""), " ").trim()
+        if (base.isNotEmpty()) return base
+        val host = BrowserUrl.hostOf(clean)
+        return host.ifBlank { "media" }
+    }
+
+    fun isAdOrTracker(url: String, host: String = BrowserUrl.hostOf(url), blockedHosts: Set<String> = emptySet()): Boolean {
+        val h = host.trim().lowercase(Locale.US)
+        if (h.isNotEmpty()) {
+            if (trackerHosts.any { h == it || h.endsWith("." + it) }) return true
+            if (blockedHosts.any { it.equals(h, ignoreCase = true) || h.endsWith("." + it.lowercase(Locale.US)) }) return true
+        }
+        val ext = extensionOf(url)
+        if (ext in videoExts || ext in audioExts || ext == "m3u8" || ext == "mpd") return false
+        val path = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+        return trackerPathWords.any { path.contains(it) }
+    }
+
+    fun resolveUrl(baseUrl: String, raw: String): String? {
+        val ref = raw.trim().replace("&amp;", "&")
+        if (ref.isEmpty()) return null
+        val lower = ref.lowercase(Locale.US)
+        if (lower.startsWith("data:") || lower.startsWith("blob:") || lower.startsWith("javascript:") || lower.startsWith("mailto:")) return null
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return ref
+        if (lower.startsWith("//")) {
+            val scheme = if (baseUrl.lowercase(Locale.US).startsWith("https://")) "https:" else "http:"
+            return scheme + ref
+        }
+        return try {
+            URL(URL(baseUrl), ref).toString()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** Finds HTML5 video/audio/source/img files, media links and media URLs inside page scripts. */
+    fun resourcesFromPage(pageUrl: String, html: String, cap: Int = 120): List<PageResource> {
+        if (html.isBlank()) return emptyList()
+        val out = LinkedHashMap<String, PageResource>()
+        fun add(raw: String, kindHint: ResourceKind? = null, script: Boolean = false) {
+            if (out.size >= cap) return
+            val url = resolveUrl(pageUrl, raw) ?: return
+            if (!BrowserUrl.isHttp(url)) return
+            if (MediaClassifier.isHlsSegment(url)) return
+            val kind = kindHint ?: kindFor(url) ?: return
+            val origin = when {
+                isHls(url) -> ResourceOrigin.HLS
+                isDash(url) -> ResourceOrigin.DASH
+                script -> ResourceOrigin.SCRIPT
+                kind == ResourceKind.IMAGE || kind == ResourceKind.OTHER -> ResourceOrigin.DIRECT
+                else -> ResourceOrigin.HTML5
+            }
+            out.putIfAbsent(url, PageResource(url, kind, origin, formatOf(url)))
+        }
+        val tagRegex = Regex("""<(video|audio|source|img|track|a)\b[^>]*>""", RegexOption.IGNORE_CASE)
+        tagRegex.findAll(html).forEach { match ->
+            val tag = match.groupValues[1].lowercase(Locale.US)
+            val attrs = match.value
+            val kindHint = when (tag) {
+                "img" -> ResourceKind.IMAGE
+                "audio" -> ResourceKind.AUDIO
+                "track" -> ResourceKind.OTHER
+                else -> null
+            }
+            val src = Regex("""\b(?:src|data-src|href)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(attrs)?.groupValues?.get(1)
+            if (!src.isNullOrBlank()) {
+                val directKind = kindHint ?: kindFor(src)
+                if (tag == "a") {
+                    if (directKind != null && directKind != ResourceKind.OTHER) add(src, directKind)
+                } else {
+                    add(src, directKind)
+                }
+            }
+            if (tag == "video") {
+                val poster = Regex("""\bposter\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(attrs)?.groupValues?.get(1)
+                if (!poster.isNullOrBlank()) add(poster, ResourceKind.IMAGE)
+            }
+        }
+        val scriptExts = "m3u8|mpd|mp4|webm|m4v|mov|mkv|mp3|m4a|aac|ogg|opus|wav|flac"
+        val quoted = Regex("""["']([^"'\s]+\.(?:$scriptExts)(?:\?[^"'\s]*)?)["']""", RegexOption.IGNORE_CASE)
+        quoted.findAll(html).forEach { m -> add(m.groupValues[1], null, true) }
+        val absolute = Regex("""https?://[^\s"'<>\\]+\.(?:$scriptExts)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
+        absolute.findAll(html).forEach { m -> add(m.value.trimEnd('.', ',', ')', ']'), null, true) }
+        return out.values.toList()
+    }
+
+    private fun attrsOf(tag: String): Map<String, String> {
+        val out = HashMap<String, String>()
+        val re = Regex("""([A-Za-z0-9:_-]+)\s*=\s*(?:"([^"]*)"|([^,\s>]*))""")
+        re.findAll(tag).forEach { m ->
+            val key = m.groupValues[1].uppercase(Locale.US)
+            val value = m.groupValues[2].ifEmpty { m.groupValues[3] }
+            if (!out.containsKey(key)) out[key] = value
+        }
+        return out
+    }
+
+    fun hasAudioCodec(codecs: String): Boolean {
+        val c = codecs.lowercase(Locale.US)
+        return c.contains("mp4a") || c.contains("ac-3") || c.contains("ac3") || c.contains("ec-3") ||
+            c.contains("opus") || c.contains("vorbis") || c.contains("mp3")
+    }
+
+    fun variantLabel(height: Int, kbps: Int, codecs: String, prefix: String = ""): String {
+        val bits = ArrayList<String>()
+        if (prefix.isNotBlank()) bits.add(prefix)
+        if (height > 0) bits.add(height.toString() + "p")
+        if (kbps > 0) bits.add(kbps.toString() + " kbps")
+        if (codecs.isNotBlank()) bits.add(codecs)
+        return bits.joinToString(" · ").ifBlank { "Source stream" }
+    }
+
+    fun selectorForHeight(height: Int): String =
+        if (height > 0) "bv*[height<=$height]+ba/b[height<=$height]" else "bv*+ba/b"
+
+    fun hlsDuration(text: String): Long {
+        var total = 0.0
+        val re = Regex("""#EXTINF:\s*([0-9]+(?:\.[0-9]+)?)""")
+        re.findAll(text).forEach { m -> total += m.groupValues[1].toDoubleOrNull() ?: 0.0 }
+        return total.toLong()
+    }
+
+    /** Parses an HLS master playlist into video variants and separate audio tracks, or a media playlist into its duration. */
+    fun parseHls(text: String, baseUrl: String): ManifestInfo {
+        if (text.isBlank()) return ManifestInfo()
+        val trimmed = text.trim()
+        if (!trimmed.contains("#EXTM3U") && !trimmed.contains("#EXTINF") && !trimmed.contains("#EXT-X-STREAM-INF", true)) {
+            val refusal = if (trimmed.startsWith("<")) REFUSE_NOT_STREAM else REFUSE_UNSUPPORTED
+            return ManifestInfo(refusal = refusal)
+        }
+        val lines = text.lines()
+        val audioTracks = ArrayList<Pair<Map<String, String>, String>>()
+        lines.forEach { raw ->
+            val line = raw.trim()
+            if (line.startsWith("#EXT-X-MEDIA:", true)) {
+                val a = attrsOf(line.substringAfter("#EXT-X-MEDIA:"))
+                if (a["TYPE"].orEmpty().equals("AUDIO", true)) audioTracks.add(a to a["URI"].orEmpty())
+            }
+        }
+        val groupsWithUri = audioTracks.filter { it.second.isNotBlank() }.map { it.first["GROUP-ID"].orEmpty() }.toSet()
+        val isMaster = trimmed.contains("#EXT-X-STREAM-INF", true)
+        val variants = ArrayList<MediaVariant>()
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            if (line.startsWith("#EXT-X-STREAM-INF", true)) {
+                val a = attrsOf(line.substringAfter("#EXT-X-STREAM-INF:"))
+                val bandwidth = a["BANDWIDTH"]?.toIntOrNull() ?: a["AVERAGE-BANDWIDTH"]?.toIntOrNull() ?: 0
+                val res = a["RESOLUTION"].orEmpty()
+                val width = res.substringBefore('x').toIntOrNull() ?: 0
+                val height = res.substringAfter('x', "").toIntOrNull() ?: 0
+                val codecs = a["CODECS"].orEmpty()
+                val audioGroup = a["AUDIO"].orEmpty()
+                var j = i + 1
+                while (j < lines.size && (lines[j].trim().isEmpty() || lines[j].trim().startsWith("#"))) j++
+                if (j < lines.size) {
+                    val url = resolveUrl(baseUrl, lines[j].trim())
+                    if (url != null) {
+                        val kbps = bandwidth / 1000
+                        val separate = audioGroup.isNotBlank() && audioGroup in groupsWithUri
+                        variants.add(
+                            MediaVariant(
+                                id = "hls-v" + variants.size,
+                                label = variantLabel(height, kbps, codecs),
+                                url = url,
+                                bandwidthKbps = kbps,
+                                width = width,
+                                height = height,
+                                codecs = codecs,
+                                audioOnly = false,
+                                selector = if (separate) selectorForHeight(height) else "",
+                                group = audioGroup
+                            )
+                        )
+                    }
+                    i = j
+                }
+            }
+            i++
+        }
+        audioTracks.forEach { (a, uri) ->
+            if (uri.isBlank()) return@forEach
+            val u = resolveUrl(baseUrl, uri) ?: return@forEach
+            val name = a["NAME"].orEmpty().ifBlank { a["LANGUAGE"].orEmpty() }
+            val lang = a["LANGUAGE"].orEmpty()
+            val bits = ArrayList<String>()
+            bits.add("Audio")
+            if (name.isNotBlank()) bits.add(name)
+            if (lang.isNotBlank() && !name.contains(lang, ignoreCase = true)) bits.add(lang)
+            if (a["DEFAULT"].orEmpty().equals("YES", true)) bits.add("default")
+            variants.add(
+                MediaVariant(
+                    id = "hls-a" + variants.size,
+                    label = bits.joinToString(" · "),
+                    url = u,
+                    audioOnly = true,
+                    selector = "",
+                    group = a["GROUP-ID"].orEmpty()
+                )
+            )
+        }
+        val videos = variants.filter { !it.audioOnly }
+            .sortedWith(compareByDescending<MediaVariant> { it.height }.thenByDescending { it.bandwidthKbps })
+        val audios = variants.filter { it.audioOnly }
+        val ordered = (videos + audios).mapIndexed { idx, v ->
+            v.copy(id = (if (v.audioOnly) "hls-a" else "hls-v") + idx)
+        }
+        val duration = if (isMaster) 0L else hlsDuration(text)
+        return ManifestInfo(variants = ordered, durationSec = duration, drm = drmReason(text))
+    }
+
+    /** Parses an ISO 8601 duration such as PT1H2M3.5S. */
+    fun isoDuration(raw: String): Long {
+        val s = raw.trim().uppercase(Locale.US)
+        val re = Regex("""P(?:([0-9]+)D)?(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+(?:\.[0-9]+)?)S)?)?""")
+        val m = re.matchEntire(s) ?: return 0L
+        val d = m.groups[1]?.value?.toLongOrNull() ?: 0L
+        val h = m.groups[2]?.value?.toLongOrNull() ?: 0L
+        val mi = m.groups[3]?.value?.toLongOrNull() ?: 0L
+        val sec = m.groups[4]?.value?.toDoubleOrNull() ?: 0.0
+        return d * 86400L + h * 3600L + mi * 60L + sec.toLong()
+    }
+
+    /** Parses a DASH manifest into video and audio representations with resolution, bandwidth, codec and duration. */
+    fun parseDash(text: String, baseUrl: String): ManifestInfo {
+        if (text.isBlank()) return ManifestInfo()
+        if (!text.contains("<MPD", ignoreCase = true)) {
+            val refusal = if (text.trimStart().startsWith("<")) REFUSE_NOT_STREAM else REFUSE_UNSUPPORTED
+            return ManifestInfo(refusal = refusal)
+        }
+        val duration = Regex("""mediaPresentationDuration\s*=\s*"([^"]+)""")
+            .find(text)?.groupValues?.get(1)?.let { isoDuration(it) } ?: 0L
+        val variants = ArrayList<MediaVariant>()
+        val setRe = Regex(
+            """<AdaptationSet\b([^>]*)>(.*?)</AdaptationSet>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        setRe.findAll(text).forEach { setMatch ->
+            val setAttrs = attrsOf(setMatch.groupValues[1])
+            val body = setMatch.groupValues[2]
+            val repRe = Regex("""<Representation\b([^>]*)>""", RegexOption.IGNORE_CASE)
+            repRe.findAll(body).forEach { repMatch ->
+                val a = attrsOf(repMatch.groupValues[1])
+                val mime = a["MIMETYPE"].orEmpty().ifBlank { setAttrs["MIMETYPE"].orEmpty() }.lowercase(Locale.US)
+                val contentType = setAttrs["CONTENTTYPE"].orEmpty().lowercase(Locale.US)
+                val codecs = a["CODECS"].orEmpty().ifBlank { setAttrs["CODECS"].orEmpty() }
+                val width = a["WIDTH"]?.toIntOrNull() ?: 0
+                val height = a["HEIGHT"]?.toIntOrNull() ?: 0
+                val bandwidth = a["BANDWIDTH"]?.toIntOrNull() ?: 0
+                val kbps = bandwidth / 1000
+                val lowerCodec = codecs.lowercase(Locale.US)
+                val looksVideoCodec = lowerCodec.startsWith("avc") || lowerCodec.startsWith("hev") ||
+                    lowerCodec.startsWith("hvc") || lowerCodec.startsWith("vp") || lowerCodec.startsWith("av0") ||
+                    lowerCodec.startsWith("mp4v")
+                val audioOnly = mime.startsWith("audio/") || contentType == "audio" ||
+                    (mime.isBlank() && contentType.isBlank() && height == 0 && width == 0 && hasAudioCodec(codecs) && !looksVideoCodec)
+                val label = if (audioOnly) variantLabel(0, kbps, codecs, "Audio") else variantLabel(height, kbps, codecs)
+                val selector = if (audioOnly) "ba/b" else selectorForHeight(height)
+                variants.add(
+                    MediaVariant(
+                        id = "dash-" + variants.size,
+                        label = label,
+                        url = baseUrl,
+                        bandwidthKbps = kbps,
+                        width = width,
+                        height = height,
+                        codecs = codecs,
+                        audioOnly = audioOnly,
+                        selector = selector,
+                        group = setAttrs["ID"].orEmpty()
+                    )
+                )
+            }
+        }
+        val videos = variants.filter { !it.audioOnly }
+            .sortedWith(compareByDescending<MediaVariant> { it.height }.thenByDescending { it.bandwidthKbps })
+        val audios = variants.filter { it.audioOnly }.sortedByDescending { it.bandwidthKbps }
+        val ordered = (videos + audios).mapIndexed { idx, v ->
+            v.copy(id = (if (v.audioOnly) "dash-a" else "dash-v") + idx)
+        }
+        return ManifestInfo(variants = ordered, durationSec = duration, drm = drmReason(text))
+    }
+
+    fun drmReason(manifestText: String): String {
+        if (manifestText.isBlank()) return ""
+        val lower = manifestText.lowercase(Locale.US)
+        return when {
+            lower.contains("sample-aes") || lower.contains("com.widevine") || lower.contains("widevine") ||
+                lower.contains("playready") || lower.contains("contentprotection") ||
+                lower.contains("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed") ||
+                lower.contains("9a04f079-9840-4286-ab92-e65be0885f95") ||
+                lower.contains("com.apple.streamingkeydelivery") || lower.contains("skd://") ||
+                lower.contains("fairplay") || lower.contains("clearkey") ||
+                lower.contains("urn:mpeg:dash:mp4protection") -> REFUSE_DRM
+            else -> ""
+        }
+    }
+
+    fun refusalFor(url: String, manifestText: String = "", httpStatus: Int = 0): String {
+        val lower = url.trim().lowercase(Locale.US)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return REFUSE_UNSUPPORTED
+        if (extensionOf(url) in unsupportedExts) return REFUSE_UNSUPPORTED
+        if (httpStatus == 401 || httpStatus == 403) return REFUSE_AUTH
+        if (httpStatus == 404 || httpStatus == 410) return REFUSE_EXPIRED
+        if (drmReason(manifestText).isNotEmpty()) return REFUSE_DRM
+        return ""
+    }
+
+    fun hasExpiringParams(url: String): Boolean {
+        val q = url.lowercase(Locale.US)
+        return q.contains("expire=") || q.contains("expires=") || q.contains("token=") ||
+            q.contains("sig=") || q.contains("hdnts=")
+    }
+}

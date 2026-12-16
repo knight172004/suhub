@@ -225,12 +225,16 @@ class DownloadService : Service() {
                 if (task.mode == Mode.AUDIO) "audio" else "video"
             }
             val templateIndex = if (task.playlistIndex > 0) task.playlistIndex else 1
-            val outputPattern = Templates.toYtdlp(
-                Prefs.filenameTemplate(this),
-                quality = templateQuality,
-                date = Templates.today(),
-                index = templateIndex
-            )
+            val outputPattern = if (task.fileName.isNotBlank()) {
+                Files.safeName(task.fileName)
+            } else {
+                Templates.toYtdlp(
+                    Prefs.filenameTemplate(this),
+                    quality = templateQuality,
+                    date = Templates.today(),
+                    index = templateIndex
+                )
+            }
             request.addOption("-o", File(tempDir, outputPattern).absolutePath)
 
             var sidecarSubs = false

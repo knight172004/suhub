@@ -9,7 +9,8 @@ data class SitePerm(
     val javaScript: Boolean = true,
     val images: Boolean = true,
     val location: Boolean = false,
-    val media: Boolean = false
+    val media: Boolean = false,
+    val detect: Boolean = true
 )
 
 object SitePerms {
@@ -45,7 +46,8 @@ object SitePerms {
             javaScript = o.optBoolean("js", true),
             images = o.optBoolean("img", true),
             location = o.optBoolean("loc", false),
-            media = o.optBoolean("media", false)
+            media = o.optBoolean("media", false),
+            detect = o.optBoolean("detect", true)
         )
     }
 
@@ -59,8 +61,15 @@ object SitePerms {
         o.put("img", perm.images)
         o.put("loc", perm.location)
         o.put("media", perm.media)
+        o.put("detect", perm.detect)
         root.put(key, o)
         save(context, root)
+    }
+
+    fun detect(context: Context, host: String): Boolean = get(context, host).detect
+
+    fun setDetect(context: Context, host: String, value: Boolean) {
+        update(context, host) { it.copy(detect = value) }
     }
 
     fun javaScript(context: Context, host: String): Boolean = get(context, host).javaScript

@@ -96,7 +96,7 @@ object DirectDownloader {
                 Queue.cancel(task.id)
                 return
             }
-            val name = Files.safeName(MediaClassifier.fileName(disposition, finalUrl))
+            val name = Files.safeName(if (task.fileName.isNotBlank()) task.fileName else MediaClassifier.fileName(disposition, finalUrl))
             val saved = Files.exportDirect(context, outFile, name)
             val title = name.substringBeforeLast('.', name).ifBlank { task.title.ifBlank { name } }
             val finishedAt = System.currentTimeMillis()

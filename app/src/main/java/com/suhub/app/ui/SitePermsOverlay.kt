@@ -90,6 +90,10 @@ fun SitePermsOverlay(controller: BrowserController, onClose: () -> Unit) {
                                     controller.siteSettingsChanged(host)
                                     version += 1
                                 }
+                                PermRow("Media detection", perm.detect) { value ->
+                                    SitePerms.setDetect(context, host, value)
+                                    version += 1
+                                }
                                 PermRow("Location", perm.location) { value ->
                                     SitePerms.setLocation(context, host, value)
                                     version += 1

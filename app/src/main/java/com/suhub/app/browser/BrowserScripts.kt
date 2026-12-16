@@ -6,17 +6,19 @@ object BrowserScripts {
     private const val MEDIA_HOOK = """
   function report(u) {
     try {
-      if (typeof u === 'string' && u.length > 4 && u.length < 2048) {
-        if (u.indexOf('http://') === 0 || u.indexOf('https://') === 0) {
-          SuhubBridge.media(u);
-        }
+      if (typeof u !== 'string' || u.length < 5 || u.length > 2048) return;
+      if (u.indexOf('//') === 0) u = location.protocol + u;
+      if (u.indexOf('http://') !== 0 && u.indexOf('https://') !== 0) {
+        if (u.indexOf('data:') === 0 || u.indexOf('blob:') === 0 || u.indexOf('javascript:') === 0) return;
+        u = new URL(u, location.href).href;
       }
+      if (u.indexOf('http://') === 0 || u.indexOf('https://') === 0) SuhubBridge.media(u);
     } catch (e) {}
   }
   function scan(root) {
     try {
       if (!root || !root.querySelectorAll) return;
-      var nodes = root.querySelectorAll('video,audio,source');
+      var nodes = root.querySelectorAll('video,audio,source,track');
       for (var i = 0; i < nodes.length; i++) {
         var n = nodes[i];
         if (n.currentSrc) report(n.currentSrc);
@@ -26,9 +28,57 @@ object BrowserScripts {
           if (d) report(d);
         }
       }
+      var imgs = root.querySelectorAll('img');
+      var imgLimit = Math.min(imgs.length, 30);
+      for (var j = 0; j < imgLimit; j++) {
+        if (imgs[j].currentSrc) report(imgs[j].currentSrc);
+        else if (imgs[j].src) report(imgs[j].src);
+      }
+      var links = root.querySelectorAll('a[href]');
+      var linkLimit = Math.min(links.length, 60);
+      for (var k = 0; k < linkLimit; k++) {
+        var h = links[k].getAttribute('href') || '';
+        if (h && h.length < 1024 && /\.(?:mp4|m4v|webm|mkv|mov|ts|mp3|m4a|aac|ogg|opus|flac|zip|pdf|apk|srt|vtt|ass)(?:[?#]|$)/i.test(h)) report(h);
+      }
+    } catch (e) {}
+  }
+  function scanMeta() {
+    try {
+      var title = document.title || '';
+      var out = [];
+      var nodes = document.querySelectorAll('video,audio');
+      for (var i = 0; i < nodes.length && out.length < 12; i++) {
+        var n = nodes[i];
+        var u = n.currentSrc || n.src || '';
+        if (!u && n.getAttribute) u = n.getAttribute('data-src') || '';
+        if (!u) continue;
+        var item = { u: u };
+        if (isFinite(n.duration) && n.duration > 0) item.d = Math.round(n.duration);
+        if (n.videoWidth > 0) item.w = n.videoWidth;
+        if (n.videoHeight > 0) item.h = n.videoHeight;
+        out.push(item);
+      }
+      if (title || out.length > 0) SuhubBridge.meta(JSON.stringify({ t: title, m: out }));
     } catch (e) {}
   }
   scan(document);
+  scanMeta();
+  try { setTimeout(scanMeta, 1500); } catch (e) {}
+  try { setTimeout(scanMeta, 4500); } catch (e) {}
+  try {
+    var scriptNodes = document.querySelectorAll('script');
+    var mediaUrlRe = /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mpd|mp4|webm|m4v|mov|mkv|mp3|m4a|aac|ogg|opus|flac)(?:\?[^\s"'<>\\]*)?/gi;
+    for (var si = 0; si < scriptNodes.length && si < 60; si++) {
+      var txt = scriptNodes[si].textContent || '';
+      if (!txt || txt.length > 400000) continue;
+      var m;
+      var guard = 0;
+      while ((m = mediaUrlRe.exec(txt)) !== null && guard < 40) {
+        report(m[0]);
+        guard++;
+      }
+    }
+  } catch (e) {}
   try {
     var xhrOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function(method, url) {

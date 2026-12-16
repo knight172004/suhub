@@ -56,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -75,6 +76,7 @@ import com.suhub.app.browser.BrowserHandoff
 import com.suhub.app.browser.BrowserStore
 import com.suhub.app.browser.BrowserTab
 import com.suhub.app.browser.BrowserUrl
+import com.suhub.app.browser.MediaDetector
 import com.suhub.app.browser.MediaItem
 import kotlinx.coroutines.delay
 
@@ -255,6 +257,21 @@ fun BrowserScreen() {
                             controller.setDesktopMode(!Prefs.desktopMode(context))
                         }
                     )
+                    DropdownMenuItem(
+                        text = { Text(if (Prefs.browserDetect(context)) "Auto-detect media: On" else "Auto-detect media: Off") },
+                        onClick = {
+                            menuOpen = false
+                            Prefs.setBrowserDetect(context, !Prefs.browserDetect(context))
+                        }
+                    )
+                    DropdownMenuItem(text = { Text("Detected media") }, onClick = {
+                        menuOpen = false
+                        overlay = "detected"
+                    })
+                    DropdownMenuItem(text = { Text("Network requests") }, onClick = {
+                        menuOpen = false
+                        overlay = "network"
+                    })
                     DropdownMenuItem(text = { Text("Browser settings") }, onClick = {
                         menuOpen = false
                         overlay = "browser_settings"
@@ -366,6 +383,33 @@ fun BrowserScreen() {
             }
             if (overlay == "browser_settings") {
                 BrowserSettingsOverlay(controller) { overlay = "" }
+            }
+            if (overlay == "detected") {
+                MediaResourcesOverlay(controller) { overlay = "" }
+            }
+            if (overlay == "network") {
+                NetworkRequestsOverlay(controller) { overlay = "" }
+            }
+            val detectedList by MediaDetector.resources.collectAsState()
+            val detectedSite = BrowserUrl.hostOf(controller.activeTab()?.url)
+            val detectedCount = detectedList.count { it.siteHost == detectedSite }
+            if (detectedCount > 0 && overlay.isEmpty() && active?.url != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(Tokens.Space16.dp)
+                        .clip(RoundedCornerShape(Tokens.Radius28.dp))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .clickable { overlay = "detected" }
+                        .padding(horizontal = Tokens.Space12.dp, vertical = Tokens.Space8.dp)
+                ) {
+                    Text(
+                        text = "↓ " + detectedCount,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
             }
         }
     }
