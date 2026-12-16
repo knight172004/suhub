@@ -68,6 +68,9 @@ class DownloadService : Service() {
                     }
                     try {
                         connections.remove(id)?.disconnect()
+                        connections.keys.filter { it.startsWith("$id#") }.toList().forEach { key ->
+                            connections.remove(key)?.disconnect()
+                        }
                     } catch (_: Throwable) {
                     }
                 }
@@ -209,6 +212,9 @@ class DownloadService : Service() {
             request.addOption("--no-playlist")
             request.addOption("--retries", "3")
             request.addOption("--fragment-retries", "3")
+            request.addOption("--socket-timeout", "30")
+            val fragments = Prefs.fragments(this)
+            if (fragments > 1) request.addOption("--concurrent-fragments", fragments.toString())
             SpeedLimit.ytdlpArg(Prefs.speedLimitKbps(this))?.let { request.addOption("--limit-rate", it) }
             request.addOption("--user-agent", task.userAgent.ifBlank { PreviewReader.USER_AGENT })
             if (task.referer.isNotBlank()) request.addOption("--referer", task.referer)
@@ -277,14 +283,28 @@ class DownloadService : Service() {
 
             val callback: (Float, Long, String) -> Unit = { progress, eta, line ->
                 val fraction = if (progress < 0f) 0f else (progress / 100f).coerceIn(0f, 1f)
-                val speed = parseSpeed(line)
+                val parsed = parseSpeed(line)
                 val now = System.currentTimeMillis()
                 if (now - lastEmitAt > 140L) {
                     lastEmitAt = now
-                    Queue.update(task.id, save = false) { item ->
-                        item.copy(progress = fraction, eta = eta, speed = speed ?: item.speed)
+                    val current = Queue.snapshot().tasks.firstOrNull { it.id == task.id }
+                    val previous = current?.speedSamples ?: emptyList()
+                    val bps = Transfer.bpsFromLabel(parsed)
+                    val samples = if (bps > 0L) Transfer.pushSample(previous, bps) else previous
+                    val rolling = Transfer.rollingBps(samples)
+                    val label = if (rolling > 0L) Transfer.rate(rolling) else (parsed ?: current?.speed ?: "")
+                    val size = if (current != null && current.sizeBytes > 0L) current.sizeBytes else task.sizeBytes
+                    val doneBytes = if (size > 0L) (size * fraction).toLong() else 0L
+                    val computedEta = if (size > 0L && rolling > 0L) {
+                        Transfer.etaSeconds(size, doneBytes, rolling)
+                    } else {
+                        -1L
                     }
-                    notifyProgress(task.title, (fraction * 100).toInt(), speed ?: "")
+                    val finalEta = if (computedEta >= 0L) computedEta else eta
+                    Queue.update(task.id, save = false) { item ->
+                        item.copy(progress = fraction, eta = finalEta, speed = label, speedSamples = samples)
+                    }
+                    notifyProgress(task.title, (fraction * 100).toInt(), label)
                 }
             }
 
@@ -343,13 +363,16 @@ class DownloadService : Service() {
                     }
                     return
                 }
-                val message = (t.message ?: "Download failed")
-                    .replace("ERROR: ", "")
-                    .lineSequence()
-                    .firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                    .ifBlank { "Download failed" }
+                val raw = (t.message ?: "Download failed").replace("ERROR: ", "")
+                val message = if (raw.contains("timed out", true) || raw.contains("timeout", true)) {
+                    "Connection timed out"
+                } else {
+                    raw.lineSequence()
+                        .firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                        .ifBlank { "Download failed" }
+                }
                 Queue.update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
                 }

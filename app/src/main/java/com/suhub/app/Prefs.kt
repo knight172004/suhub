@@ -11,6 +11,7 @@ object Prefs {
     private const val KEY_SEARCH = "search_engine"
     private const val KEY_SHIELD_OFF = "shield_disabled_hosts"
     private const val KEY_SPEED_LIMIT = "speed_limit_kbps"
+    private const val KEY_FRAGMENTS = "concurrent_fragments"
     private const val KEY_WIFI_ONLY = "wifi_only"
     private const val KEY_TEMPLATE = "filename_template"
     private const val KEY_SUB_LANGS = "subtitle_langs"
@@ -54,6 +55,13 @@ object Prefs {
 
     fun setSpeedLimitKbps(context: Context, kbps: Int) {
         store(context).edit().putInt(KEY_SPEED_LIMIT, kbps.coerceAtLeast(0)).apply()
+    }
+
+    fun fragments(context: Context): Int =
+        Fragments.normalize(store(context).getInt(KEY_FRAGMENTS, Fragments.DEFAULT))
+
+    fun setFragments(context: Context, count: Int) {
+        store(context).edit().putInt(KEY_FRAGMENTS, Fragments.normalize(count)).apply()
     }
 
     fun wifiOnly(context: Context): Boolean = store(context).getBoolean(KEY_WIFI_ONLY, false)

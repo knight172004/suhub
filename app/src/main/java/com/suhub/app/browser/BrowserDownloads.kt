@@ -3,6 +3,7 @@ package com.suhub.app.browser
 import android.content.Context
 import android.webkit.CookieManager
 import com.suhub.app.DownloadService
+import com.suhub.app.Duplicates
 import com.suhub.app.Mode
 import com.suhub.app.Queue
 import com.suhub.app.Task
@@ -42,6 +43,11 @@ object BrowserDownloads {
             cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(url) else "",
             direct = true
         )
+        val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
+        if (dupe != null) {
+            notice(Duplicates.message(dupe))
+            return
+        }
         Queue.add(task)
         DownloadService.start(context)
         notice("Added to downloads")
@@ -71,6 +77,11 @@ object BrowserDownloads {
             cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(item.url) else "",
             direct = direct
         )
+        val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
+        if (dupe != null) {
+            notice(Duplicates.message(dupe))
+            return
+        }
         Queue.add(task)
         DownloadService.start(context)
         notice("Added to downloads")

@@ -21,6 +21,8 @@ object Tokens {
     const val Icon20 = 20
     const val Icon24 = 24
 
+    const val Chart = 36
+
     const val Row = 56
     const val ListItem = 76
     const val Button = 52

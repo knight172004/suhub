@@ -22,7 +22,10 @@ Suhub is an Android video and audio downloader built on yt-dlp and ffmpeg, with 
 - Two downloads at a time
 - Pause and resume the queue, cancel, retry failed items, and move waiting items up or down
 - Background downloads through a foreground service with a progress notification
-- Progress, speed and ETA on each running item
+- Progress, speed, a live speed graph and ETA on each running item
+- Fragments: 1, 2, 4 or 8 parallel connections for yt-dlp fragments and for direct files that answer HTTP range requests, with resume and retry per segment and a fallback to one stream
+- Duplicate check: a link and format already waiting, running or finished is skipped with a note
+- Connection timeouts are reported as Connection timed out, with a fresh attempt per segment
 - Speed limit (512 KB/s up to 5 MB/s, or unlimited) and a Wi-Fi only mode that waits for Wi-Fi and requeues when it drops
 - Free space check before a download starts
 - Files saved to Movies/Suhub, Music/Suhub or Download/Suhub, using MediaStore on Android 10 and above
@@ -55,7 +58,7 @@ Suhub is an Android video and audio downloader built on yt-dlp and ffmpeg, with 
 
 - Engine card with status, yt-dlp version and update
 - Storage card with app, cache and temporary sizes and a clear-temp action
-- Download options: speed limit, Wi-Fi only, export links and import links
+- Download options: speed limit, fragments, Wi-Fi only, export links and import links
 - Filename template card with live example and reset
 - Download history card
 - Settings: light theme, search engine, embed subtitles, subtitle languages
@@ -96,7 +99,8 @@ app/src/main/java/com/suhub/app/
   Files.kt               saving to MediaStore, sizes, temp files
   HistoryStore.kt, LinkImport.kt, Library.kt, Net.kt, Positions.kt,
   Renames.kt, SpeedLimit.kt, Thumbs.kt, Urls.kt, Tokens.kt,
-  Checksum.kt, Schedule.kt, ScheduleReceiver.kt
+  Checksum.kt, Schedule.kt, ScheduleReceiver.kt,
+  Transfer.kt, Segments.kt, Duplicates.kt, Fragments.kt
   browser/
     BrowserController.kt, BrowserClient.kt, BrowserTab.kt, BrowserBridge.kt
     BrowserStore.kt, BrowserUrl.kt, BrowserScripts.kt, BrowserDownloads.kt

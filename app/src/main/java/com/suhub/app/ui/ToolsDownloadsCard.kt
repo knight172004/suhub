@@ -39,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.DownloadService
+import com.suhub.app.Duplicates
+import com.suhub.app.Fragments
 import com.suhub.app.LinkImport
 import com.suhub.app.Mode
 import com.suhub.app.Prefs
@@ -59,6 +61,8 @@ fun DownloadToolsCard() {
     val scope = rememberCoroutineScope()
     var limit by remember { mutableStateOf(Prefs.speedLimitKbps(context)) }
     var limitMenu by remember { mutableStateOf(false) }
+    var fragments by remember { mutableStateOf(Prefs.fragments(context)) }
+    var fragmentsMenu by remember { mutableStateOf(false) }
     var wifiOnly by remember { mutableStateOf(Prefs.wifiOnly(context)) }
     var note by remember { mutableStateOf<String?>(null) }
 
@@ -105,16 +109,23 @@ fun DownloadToolsCard() {
                     note = "No links found in the file"
                 } else {
                     val now = System.currentTimeMillis()
-                    Queue.addAll(links.map { url ->
+                    val tasks = links.map { url ->
                         Task(
                             id = UUID.randomUUID().toString(),
                             url = url,
                             mode = Mode.VIDEO,
                             createdAt = now
                         )
-                    })
-                    DownloadService.start(context)
-                    note = "Added " + links.size + " links"
+                    }
+                    val fresh = Duplicates.filterNew(Queue.snapshot().tasks, tasks)
+                    if (fresh.isEmpty()) {
+                        note = "Already in downloads"
+                    } else {
+                        Queue.addAll(fresh)
+                        DownloadService.start(context)
+                        val skipped = tasks.size - fresh.size
+                        note = if (skipped > 0) "Added ${fresh.size}, skipped $skipped" else "Added " + fresh.size + " links"
+                    }
                 }
             }
         }
@@ -148,6 +159,38 @@ fun DownloadToolsCard() {
                             limit = option
                             Prefs.setSpeedLimitKbps(context, option)
                             limitMenu = false
+                        }
+                    )
+                }
+            }
+        }
+        Box {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Tokens.Row.dp)
+                    .clickable { fragmentsMenu = true }
+            ) {
+                Text("Fragments", modifier = Modifier.weight(1f))
+                Text(
+                    text = Fragments.label(fragments),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Icon(
+                    imageVector = Icons.Filled.ArrowDropDown,
+                    contentDescription = "Fragments",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            DropdownMenu(expanded = fragmentsMenu, onDismissRequest = { fragmentsMenu = false }) {
+                Fragments.choices.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(Fragments.label(option)) },
+                        onClick = {
+                            fragments = option
+                            Prefs.setFragments(context, option)
+                            fragmentsMenu = false
                         }
                     )
                 }

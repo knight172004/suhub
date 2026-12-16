@@ -1,5 +1,6 @@
 package com.suhub.app.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -169,6 +174,10 @@ private fun ActiveRow(task: Task) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 13.sp
                     )
+                    if (task.speedSamples.size > 1) {
+                        Spacer(Modifier.height(Tokens.Space8.dp))
+                        SpeedChart(task.speedSamples)
+                    }
                 }
                 TaskStatus.FAILED -> Text(
                     text = "Failed: " + (task.error ?: "unknown error"),
@@ -236,6 +245,30 @@ private fun ActiveRow(task: Task) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SpeedChart(samples: List<Long>) {
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(Tokens.Chart.dp)
+    ) {
+        val max = (samples.maxOrNull() ?: 0L).coerceAtLeast(1L).toFloat()
+        val step = if (samples.size > 1) size.width / (samples.size - 1) else size.width
+        val path = Path()
+        samples.forEachIndexed { index, value ->
+            val x = index * step
+            val y = size.height - (value.toFloat() / max) * size.height
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }
 

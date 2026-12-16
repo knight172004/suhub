@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.Checksum
 import com.suhub.app.DownloadService
+import com.suhub.app.Duplicates
 import com.suhub.app.Engine
 import com.suhub.app.EngineState
 import com.suhub.app.Files
@@ -87,6 +88,7 @@ fun HomeScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var justQueued by remember { mutableStateOf(false) }
     var queuedCount by remember { mutableStateOf(0) }
+    var duplicateNote by remember { mutableStateOf<String?>(null) }
     var pickedFormat by remember { mutableStateOf<FormatOption?>(null) }
     var sheetOpen by remember { mutableStateOf(false) }
     var audioContainer by remember { mutableStateOf(Prefs.audioContainer(context)) }
@@ -104,6 +106,7 @@ fun HomeScreen() {
         loading = false
         justQueued = false
         queuedCount = 0
+        duplicateNote = null
         pickedFormat = null
         sheetOpen = false
         if (!valid || engineState !is EngineState.Ready) return@LaunchedEffect
@@ -151,11 +154,18 @@ fun HomeScreen() {
                     createdAt = now
                 )
             }
-            Queue.addAll(tasks)
-            DownloadService.start(app)
+            val fresh = Duplicates.filterNew(Queue.snapshot().tasks, tasks)
             playlist = null
-            justQueued = true
-            queuedCount = tasks.size
+            if (fresh.isEmpty()) {
+                justQueued = false
+                queuedCount = 0
+                duplicateNote = "Already in downloads"
+            } else {
+                Queue.addAll(fresh)
+                DownloadService.start(app)
+                justQueued = true
+                queuedCount = fresh.size
+            }
         }
         return
     }
@@ -290,10 +300,18 @@ fun HomeScreen() {
                         quality = activeFormat?.qualityLabel ?: "",
                         sourceHash = sourceHash
                     )
-                    Queue.add(task)
-                    DownloadService.start(app)
-                    justQueued = true
-                    queuedCount = 1
+                    val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
+                    if (dupe != null) {
+                        justQueued = false
+                        queuedCount = 0
+                        duplicateNote = Duplicates.message(dupe)
+                    } else {
+                        Queue.add(task)
+                        DownloadService.start(app)
+                        justQueued = true
+                        queuedCount = 1
+                        duplicateNote = null
+                    }
                 }
             },
             enabled = valid,
@@ -307,6 +325,11 @@ fun HomeScreen() {
             Spacer(Modifier.height(Tokens.Space8.dp))
             val message = if (queuedCount > 1) "Added $queuedCount items" else "Added to downloads"
             Text(message, color = MaterialTheme.colorScheme.primary)
+        }
+
+        duplicateNote?.let { message ->
+            Spacer(Modifier.height(Tokens.Space8.dp))
+            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         if (loading) {

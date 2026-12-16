@@ -74,4 +74,10 @@ object Queue {
     fun snapshot(): QueueState = _state.value
     fun hasActive(): Boolean = _state.value.hasActive()
     fun statusOf(id: String): TaskStatus? = _state.value.statusOf(id)
+
+    /** The waiting, running or finished task with the same link and format, if any. */
+    fun findDuplicate(url: String, mode: Mode, formatId: String?, direct: Boolean): Task? {
+        val wanted = Duplicates.key(url, mode, formatId, direct)
+        return _state.value.tasks.firstOrNull { Duplicates.isBlocked(it.status) && Duplicates.key(it) == wanted }
+    }
 }
