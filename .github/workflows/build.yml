@@ -135,7 +135,7 @@ jobs:
           git config user.name "suhub-ci"
           git config user.email "suhub-ci@users.noreply.github.com"
           rm -f tools/patch.b64
-          git add -A -- app README.md LICENSE .github tools
+          git add -A -- app README.md LICENSE tools
           VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -n 1 | sed 's/.*"\(.*\)"/\1/')
           git commit -m "Suhub $VERSION sources [skip ci]"
           git push origin HEAD:main
