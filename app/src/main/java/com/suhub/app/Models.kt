@@ -26,6 +26,8 @@ data class Task(
     val cookieHost: String = "",
     val direct: Boolean = false,
     val fallbackUrl: String? = null,
+    val audioContainer: String = "mp3",
+    val quality: String = "",
     val createdAt: Long = 0L,
     val finishedAt: Long = 0L
 )
@@ -38,5 +40,7 @@ data class Preview(
     val durationSec: Long,
     val sizeBytes: Long,
     val thumbUrl: String?,
-    val bestFormatId: String? = null
+    val bestFormatId: String? = null,
+    val formats: List<FormatOption> = emptyList(),
+    val subtitleLangs: List<String> = emptyList()
 )
