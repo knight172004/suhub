@@ -81,6 +81,8 @@ import com.suhub.app.Prefs
 import com.suhub.app.Preview
 import com.suhub.app.PreviewReader
 import com.suhub.app.Queue
+import com.suhub.app.ShareHandoff
+import com.suhub.app.SharedItem
 import com.suhub.app.SubtitleChoices
 import com.suhub.app.Task
 import com.suhub.app.Thumbs
@@ -126,6 +128,7 @@ fun HomeScreen(
     var scanning by remember { mutableStateOf(false) }
     var clipUrl by remember { mutableStateOf("") }
     var folderNote by remember { mutableStateOf<String?>(null) }
+    var shareNote by remember { mutableStateOf<String?>(null) }
     val engineState by Engine.state.collectAsState()
     val ffmpegReady by Engine.ffmpegReady.collectAsState()
     val motion = Motion.enabled(context)
@@ -156,6 +159,23 @@ fun HomeScreen(
             } catch (_: Throwable) {
             }
         }
+    }
+
+    val shared by ShareHandoff.pending.collectAsState()
+    LaunchedEffect(shared) {
+        val item = shared ?: return@LaunchedEffect
+        when (item) {
+            is SharedItem.Link -> {
+                link = item.url
+                retry += 1
+                shareNote = null
+                Haptics.confirm(view)
+            }
+            is SharedItem.Notice -> {
+                shareNote = item.text
+            }
+        }
+        ShareHandoff.clear()
     }
 
     val clean = link.trim()
@@ -494,6 +514,11 @@ fun HomeScreen(
             duplicateNote?.let { message ->
                 Spacer(Modifier.height(Tokens.Space8.dp))
                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            shareNote?.let { message ->
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                Text(message, color = MaterialTheme.colorScheme.primary)
             }
 
             if (loading) {

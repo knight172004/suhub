@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import com.suhub.app.AppLock
 import com.suhub.app.NotifPermission
 import com.suhub.app.Playback
 import com.suhub.app.Prefs
+import com.suhub.app.ShareHandoff
 import com.suhub.app.browser.BrowserHandoff
 import com.suhub.app.R
 import com.suhub.app.Tokens
@@ -73,6 +75,19 @@ fun SuhubRoot() {
     var tabIndex by rememberSaveable { mutableStateOf(0) }
     var play by remember { mutableStateOf<PlayRequest?>(null) }
     val nowPlaying by Playback.nowPlaying.collectAsState()
+    val shared by ShareHandoff.pending.collectAsState()
+    val viewUrl by ShareHandoff.view.collectAsState()
+    LaunchedEffect(shared) {
+        if (shared != null) tabIndex = 0
+    }
+    LaunchedEffect(viewUrl) {
+        val url = viewUrl
+        if (url != null) {
+            BrowserHandoff.request(url)
+            tabIndex = 2
+            ShareHandoff.clearView()
+        }
+    }
     val libraryIcon = ImageVector.vectorResource(R.drawable.ic_library_24)
     val tabs = listOf(
         TabItem("Home", Icons.Filled.Home),
