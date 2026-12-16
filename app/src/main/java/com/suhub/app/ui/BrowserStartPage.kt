@@ -90,7 +90,7 @@ fun StartPage(controller: BrowserController, version: Int) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -140,3 +140,4 @@ fun StartPage(controller: BrowserController, version: Int) {
         }
     }
 }
+
