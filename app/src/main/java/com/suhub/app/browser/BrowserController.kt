@@ -122,7 +122,8 @@ onMain {
 tab.progress = newProgress
 tab.loading = newProgress < 100
 }
-}$override fun onReceivedTitle(view: WebView?, title: String?) {
+}
+override fun onReceivedTitle(view: WebView?, title: String?) {
 if (!title.isNullOrBlank()) {
 onMain {
 tab.title = title
@@ -149,7 +150,8 @@ FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.Layo
 )
 web.visibility = View.GONE
 return web
-}$override fun pageUrlOf(tab: BrowserTab): String = pageUrls[tab.id] ?: ""
+}
+override fun pageUrlOf(tab: BrowserTab): String = pageUrls[tab.id] ?: ""
 override fun setPageUrl(tab: BrowserTab, url: String) {
 pageUrls[tab.id] = url
 }
@@ -166,7 +168,8 @@ tab.title = ""
 tab.canGoBack = canBack
 tab.canGoForward = canForward
 }
-}$override fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
+}
+override fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
 onMain {
 if (tab.url != url) tab.url = url
 tab.canGoBack = canBack
@@ -186,7 +189,8 @@ if (url.isNotEmpty() && BrowserUrl.isHttp(url) && tab.url != url) tab.url = url
 tab.canGoBack = canBack
 tab.canGoForward = canForward
 }
-}$override fun onBlockedRequest(tab: BrowserTab) {
+}
+override fun onBlockedRequest(tab: BrowserTab) {
 onMain { tab.blocked += 1 }
 }
 override fun onMediaFound(tab: BrowserTab, item: MediaItem, pageUrl: String) {
@@ -195,7 +199,8 @@ onMain {
 val updated = MediaClassifier.addMedia(tab.media, item)
 if (updated.size != tab.media.size) tab.media = updated
 }
-}$override fun injectPageScripts(web: WebView, tab: BrowserTab) {
+}
+override fun injectPageScripts(web: WebView, tab: BrowserTab) {
 val page = pageUrls[tab.id] ?: tab.url ?: ""
 val shieldOn = Prefs.isShieldOn(app, BrowserUrl.hostOf(page))
 try {
