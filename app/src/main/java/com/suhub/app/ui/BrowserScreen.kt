@@ -219,6 +219,48 @@ fun BrowserScreen() {
                         },
                         enabled = canBookmark
                     )
+                    DropdownMenuItem(
+                        text = { Text("Reader mode") },
+                        onClick = {
+                            menuOpen = false
+                            active?.let {
+                                controller.requestReader(it)
+                                overlay = "reader"
+                            }
+                        },
+                        enabled = active?.url != null
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Save page offline") },
+                        onClick = {
+                            menuOpen = false
+                            active?.let { controller.requestSaveOffline(it) }
+                        },
+                        enabled = active?.url != null
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (Prefs.desktopMode(context)) "Desktop mode: On" else "Desktop mode: Off") },
+                        onClick = {
+                            menuOpen = false
+                            controller.setDesktopMode(!Prefs.desktopMode(context))
+                        }
+                    )
+                    DropdownMenuItem(text = { Text("Browser settings") }, onClick = {
+                        menuOpen = false
+                        overlay = "browser_settings"
+                    })
+                    DropdownMenuItem(text = { Text("Saved pages") }, onClick = {
+                        menuOpen = false
+                        overlay = "offline"
+                    })
+                    DropdownMenuItem(text = { Text("Cookies") }, onClick = {
+                        menuOpen = false
+                        overlay = "cookies"
+                    })
+                    DropdownMenuItem(text = { Text("Site permissions") }, onClick = {
+                        menuOpen = false
+                        overlay = "sites"
+                    })
                     DropdownMenuItem(text = { Text("Close tab") }, onClick = {
                         menuOpen = false
                         active?.let { controller.closeTab(it.id) }
@@ -299,6 +341,21 @@ fun BrowserScreen() {
             }
             if (overlay == "media") {
                 active?.let { MediaOverlay(it, controller) { overlay = "" } }
+            }
+            if (overlay == "reader") {
+                ReaderOverlay(controller.readerPage) { overlay = "" }
+            }
+            if (overlay == "offline") {
+                OfflineOverlay(controller) { overlay = "" }
+            }
+            if (overlay == "cookies") {
+                CookieOverlay(controller) { overlay = "" }
+            }
+            if (overlay == "sites") {
+                SitePermsOverlay(controller) { overlay = "" }
+            }
+            if (overlay == "browser_settings") {
+                BrowserSettingsOverlay(controller) { overlay = "" }
             }
         }
     }
