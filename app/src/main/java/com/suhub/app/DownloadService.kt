@@ -1,0 +1,367 @@
+package com.suhub.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
+import java.util.Collections
+
+/**
+ * Runs downloads in the background with two lanes, a persistent notification, pause/resume of
+ * the queue, cancel and retry. Temp files live in filesDir/downloads/<task id> and are removed
+ * after every finished, failed or cancelled download; the finished file is copied into
+ * Movies/Suhub or Music/Suhub.
+ */
+class DownloadService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var loop: Job? = null
+
+    private val running: MutableSet<String> = Collections.synchronizedSet(mutableSetOf<String>())
+
+    private var lastNotifyAt = 0L
+    private var lastEmitAt = 0L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
+
+        if (action == ACTION_CANCEL) {
+            val id = intent.getStringExtra(EXTRA_ID)
+            if (id != null) {
+                if (running.contains(id)) {
+                    try {
+                        YoutubeDL.getInstance().destroyProcessById(id)
+                    } catch (_: Throwable) {
+                    }
+                }
+                Queue.cancel(id)
+                running.remove(id)
+            }
+            if (loop?.isActive != true) finishUp()
+            return START_NOT_STICKY
+        }
+
+        goForeground()
+        if (loop?.isActive != true) {
+            loop = scope.launch { runLoop() }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        scope.cancel()
+    }
+
+    private suspend fun runLoop() {
+        Queue.init(applicationContext)
+        if (!awaitEngine()) {
+            failQueued("Engine not ready")
+            return
+        }
+        try {
+            coroutineScope {
+                repeat(Queue.PARALLEL) { launch { worker() } }
+            }
+        } finally {
+            finishUp()
+        }
+    }
+
+    private suspend fun worker() {
+        while (true) {
+            if (Queue.isPaused()) break
+            val task = Queue.claimNext() ?: break
+            running.add(task.id)
+            try {
+                downloadOne(task)
+            } finally {
+                running.remove(task.id)
+            }
+        }
+    }
+
+    private suspend fun awaitEngine(): Boolean {
+        var waited = 0
+        while (waited < 120) {
+            when (Engine.state.value) {
+                is EngineState.Ready -> return true
+                is EngineState.Failed -> return false
+                is EngineState.Preparing, is EngineState.Idle -> {
+                    if (Engine.state.value is EngineState.Idle) Engine.prepare(this)
+                }
+            }
+            delay(500L)
+            waited++
+        }
+        return Engine.state.value is EngineState.Ready
+    }
+
+    private fun failQueued(message: String) {
+        Queue.snapshot().tasks
+            .filter { it.status == TaskStatus.QUEUED }
+            .forEach { task ->
+                Queue.update(task.id) {
+                    it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
+                }
+            }
+    }
+
+    private suspend fun downloadOne(task: Task) {
+        val tempDir = File(Files.tempRoot(this), task.id)
+        try {
+            tempDir.deleteRecursively()
+            tempDir.mkdirs()
+
+            val free = Files.freeBytes(this)
+            val need = if (task.sizeBytes > 0L) task.sizeBytes + task.sizeBytes / 10 else 20L * 1024 * 1024
+            if (free < need) {
+                Queue.update(task.id) {
+                    it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = "Not enough storage space")
+                }
+                return
+            }
+
+            Queue.update(task.id) {
+                it.copy(status = TaskStatus.RUNNING, progress = 0f, speed = "", eta = -1L, error = null)
+            }
+            notifyProgress(task.title, 0, "")
+
+            val request = YoutubeDLRequest(task.url)
+            request.addOption("--no-mtime")
+            request.addOption("--no-playlist")
+            request.addOption("--retries", "3")
+            request.addOption("--fragment-retries", "3")
+            request.addOption("--user-agent", PreviewReader.USER_AGENT)
+            request.addOption("-o", File(tempDir, "%(title).120B.%(ext)s").absolutePath)
+
+            when (task.mode) {
+                Mode.AUDIO -> {
+                    request.addOption("-f", "ba/b")
+                    request.addOption("-x")
+                    request.addOption("--audio-format", "mp3")
+                    request.addOption("--audio-quality", "0")
+                    request.addOption("--embed-thumbnail")
+                    request.addOption("--add-metadata")
+                }
+                Mode.VIDEO -> {
+                    if (!task.formatId.isNullOrBlank()) {
+                        request.addOption("-f", task.formatId)
+                    } else {
+                        request.addOption("-f", "bv*+ba/b")
+                    }
+                    request.addOption("--merge-output-format", "mp4")
+                }
+            }
+
+            val callback: (Float, Long, String) -> Unit = { progress, eta, line ->
+                val fraction = if (progress < 0f) 0f else (progress / 100f).coerceIn(0f, 1f)
+                val speed = parseSpeed(line)
+                val now = System.currentTimeMillis()
+                if (now - lastEmitAt > 140L) {
+                    lastEmitAt = now
+                    Queue.update(task.id, save = false) { item ->
+                        item.copy(progress = fraction, eta = eta, speed = speed ?: item.speed)
+                    }
+                    notifyProgress(task.title, (fraction * 100).toInt(), speed ?: "")
+                }
+            }
+
+            YoutubeDL.getInstance().execute(request, task.id, callback)
+
+            val output = pickOutput(tempDir) ?: throw IOException("No output file was produced")
+            val saved = Files.export(this, output, output.name, task.mode == Mode.AUDIO)
+            val title = output.nameWithoutExtension.ifBlank { task.title }
+            Queue.update(task.id) {
+                it.copy(
+                    status = TaskStatus.DONE,
+                    progress = 1f,
+                    speed = "",
+                    eta = -1L,
+                    title = title,
+                    fileUri = saved.uri,
+                    fileName = saved.name,
+                    sizeBytes = saved.size,
+                    error = null
+                )
+            }
+            notifyProgress(title, 100, "")
+        } catch (canceled: YoutubeDL.CanceledException) {
+            Queue.cancel(task.id)
+        } catch (t: Throwable) {
+            if (Queue.statusOf(task.id) != TaskStatus.CANCELLED) {
+                val message = (t.message ?: "Download failed")
+                    .replace("ERROR: ", "")
+                    .lineSequence()
+                    .firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                    .ifBlank { "Download failed" }
+                Queue.update(task.id) {
+                    it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
+                }
+            }
+        } finally {
+            try {
+                tempDir.deleteRecursively()
+            } catch (_: Throwable) {
+            }
+            if (tempDir.parentFile?.exists() == true && tempDir.parentFile?.list()?.isEmpty() == true) {
+                try {
+                    tempDir.parentFile?.delete()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun pickOutput(dir: File): File? {
+        val files = dir.listFiles() ?: return null
+        return files
+            .filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+            .maxByOrNull { it.length() }
+    }
+
+    private fun parseSpeed(line: String): String? {
+        val match = SPEED.find(line) ?: return null
+        return match.groupValues[1].replace(" ", "") + "/s"
+    }
+
+    private fun finishUp() {
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {
+        }
+        stopSelf()
+    }
+
+    private fun goForeground() {
+        createChannel()
+        val notification = builder()
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText("Starting download")
+            .setProgress(0, 0, true)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceCompat.startForeground(
+                this,
+                NOTIF_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            ServiceCompat.startForeground(this, NOTIF_ID, notification, 0)
+        }
+    }
+
+    private fun builder(): NotificationCompat.Builder {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setColor(ContextCompat.getColor(this, R.color.accent))
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+    }
+
+    private fun notifyProgress(title: String, percent: Int, speed: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastNotifyAt < 600L) return
+        lastNotifyAt = now
+        val text = if (percent > 0) {
+            if (speed.isEmpty()) "$percent%" else "$percent% · $speed"
+        } else {
+            "Starting download"
+        }
+        val notification: Notification = builder()
+            .setContentTitle(title.ifBlank { getString(R.string.app_name) })
+            .setContentText(text)
+            .setProgress(100, percent, percent <= 0)
+            .build()
+        try {
+            NotificationManagerCompat.from(this).notify(NOTIF_ID, notification)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL) != null) return
+        val channel = NotificationChannel(
+            CHANNEL,
+            getString(R.string.notif_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        )
+        channel.setShowBadge(false)
+        manager.createNotificationChannel(channel)
+    }
+
+    companion object {
+        private const val CHANNEL = "suhub_downloads"
+        private const val NOTIF_ID = 4310
+        private const val ACTION_PROCESS = "com.suhub.app.action.PROCESS"
+        private const val ACTION_CANCEL = "com.suhub.app.action.CANCEL"
+        private const val EXTRA_ID = "id"
+
+        private val SPEED = Regex("""at\s+([0-9]+(?:\.[0-9]+)?\s*[KMG]?i?B/s)""")
+
+        fun start(context: Context) {
+            val intent = Intent(context, DownloadService::class.java).setAction(ACTION_PROCESS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun cancel(context: Context, id: String) {
+            Queue.cancel(id)
+            val intent = Intent(context, DownloadService::class.java)
+                .setAction(ACTION_CANCEL)
+                .putExtra(EXTRA_ID, id)
+            try {
+                context.startService(intent)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+}
