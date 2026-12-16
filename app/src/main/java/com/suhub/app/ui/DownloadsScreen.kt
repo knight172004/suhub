@@ -1,0 +1,194 @@
+package com.suhub.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.suhub.app.DownloadService
+import com.suhub.app.Files
+import com.suhub.app.Format
+import com.suhub.app.Queue
+import com.suhub.app.Task
+import com.suhub.app.TaskStatus
+import com.suhub.app.Tokens
+
+@Composable
+fun DownloadsScreen() {
+    val context = LocalContext.current
+    val state by Queue.state.collectAsState()
+    val active = state.tasks.filter { it.status != TaskStatus.DONE }
+    val done = state.tasks.filter { it.status == TaskStatus.DONE }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = Tokens.Space20.dp)
+    ) {
+        Spacer(Modifier.height(Tokens.Space20.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Downloads",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            if (state.tasks.any { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }) {
+                TextButton(onClick = {
+                    val nowPaused = !state.paused
+                    Queue.setPaused(nowPaused)
+                    if (!nowPaused) DownloadService.start(context)
+                }) { Text(if (state.paused) "Resume" else "Pause") }
+            }
+        }
+        Spacer(Modifier.height(Tokens.Space12.dp))
+
+        if (active.isEmpty() && done.isEmpty()) {
+            Text("Nothing here yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        active.forEach { task ->
+            ActiveRow(task)
+            Spacer(Modifier.height(Tokens.Space12.dp))
+        }
+
+        if (done.isNotEmpty()) {
+            Spacer(Modifier.height(Tokens.Space8.dp))
+            Text("Completed", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(Tokens.Space8.dp))
+            done.forEach { task ->
+                DoneRow(task)
+                Spacer(Modifier.height(Tokens.Space12.dp))
+            }
+        }
+        Spacer(Modifier.height(Tokens.Space24.dp))
+    }
+}
+
+@Composable
+private fun ActiveRow(task: Task) {
+    val context = LocalContext.current
+    Card(
+        shape = RoundedCornerShape(Tokens.Radius20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.fillMaxWidth().padding(Tokens.Space12.dp)) {
+            Text(
+                text = task.title.ifBlank { task.url },
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(Tokens.Space8.dp))
+            when (task.status) {
+                TaskStatus.QUEUED -> Text("Waiting", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TaskStatus.RUNNING -> {
+                    LinearProgressIndicator(
+                        progress = task.progress.coerceIn(0f, 1f),
+                        modifier = Modifier.fillMaxWidth().height(6.dp)
+                    )
+                    Spacer(Modifier.height(Tokens.Space4.dp))
+                    val eta = Format.duration(task.eta)
+                    val bits = ArrayList<String>()
+                    bits.add(Format.percent(task.progress))
+                    if (task.speed.isNotBlank()) bits.add(task.speed)
+                    if (eta.isNotEmpty()) bits.add("ETA $eta")
+                    Text(
+                        text = bits.joinToString(" · "),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp
+                    )
+                }
+                TaskStatus.FAILED -> Text(
+                    text = "Failed: " + (task.error ?: "unknown error"),
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp
+                )
+                TaskStatus.CANCELLED -> Text("Cancelled", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TaskStatus.DONE -> {}
+            }
+            Spacer(Modifier.height(Tokens.Space8.dp))
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                when (task.status) {
+                    TaskStatus.QUEUED, TaskStatus.RUNNING -> TextButton(onClick = {
+                        DownloadService.cancel(context, task.id)
+                    }) { Text("Cancel") }
+                    TaskStatus.FAILED, TaskStatus.CANCELLED -> {
+                        TextButton(onClick = {
+                            Queue.retry(task.id)
+                            DownloadService.start(context)
+                        }) { Text("Retry") }
+                        TextButton(onClick = { Queue.remove(task.id) }) { Text("Remove") }
+                    }
+                    else -> {}
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DoneRow(task: Task) {
+    val context = LocalContext.current
+    Card(
+        shape = RoundedCornerShape(Tokens.Radius20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.fillMaxWidth().padding(Tokens.Space12.dp)) {
+            Text(
+                text = task.title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(Tokens.Space4.dp))
+            Text(
+                text = (if (task.fileName.isNotBlank()) task.fileName else task.url) + " · " + Files.human(task.sizeBytes),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(Tokens.Space8.dp))
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(onClick = { Files.open(context, task) }) { Text("Open") }
+                TextButton(onClick = { Files.share(context, task) }) { Text("Share") }
+                TextButton(onClick = {
+                    Files.deleteFile(context, task)
+                    Queue.remove(task.id)
+                }) { Text("Delete") }
+            }
+        }
+    }
+}
