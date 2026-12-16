@@ -18,6 +18,9 @@ object Prefs {
     private const val KEY_SUB_EMBED = "subtitle_embed"
     private const val KEY_AUDIO_CONTAINER = "audio_container"
     private const val KEY_SCHEDULE = "scheduled_start_minutes"
+    private const val KEY_DOWNLOAD_TREE = "download_tree_uri"
+    private const val KEY_PRIVATE_FOLDER = "private_downloads"
+    private const val KEY_PRIVATE_MARKER = "private_marker_created"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -105,6 +108,68 @@ object Prefs {
     fun setScheduleMinutes(context: Context, minutes: Int) {
         val clean = if (minutes < 0) ScheduleTime.OFF else minutes % 1440
         store(context).edit().putInt(KEY_SCHEDULE, clean).apply()
+    }
+
+    /** The persisted SAF tree URI for the chosen download folder, empty for the default folders. */
+    fun downloadTree(context: Context): String =
+        store(context).getString(KEY_DOWNLOAD_TREE, null)?.trim().orEmpty()
+
+    fun setDownloadTree(context: Context, uri: String) {
+        store(context).edit().putString(KEY_DOWNLOAD_TREE, uri.trim()).apply()
+    }
+
+    fun privateFolder(context: Context): Boolean = store(context).getBoolean(KEY_PRIVATE_FOLDER, false)
+
+    fun setPrivateFolder(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_PRIVATE_FOLDER, value).apply()
+    }
+
+    fun privateMarkerCreated(context: Context): Boolean =
+        store(context).getBoolean(KEY_PRIVATE_MARKER, false)
+
+    fun setPrivateMarkerCreated(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_PRIVATE_MARKER, value).apply()
+    }
+
+    fun snapshot(context: Context): BackupCodec.Settings = BackupCodec.Settings(
+        lightTheme = lightTheme(context),
+        searchEngine = searchEngine(context).name,
+        shieldDisabled = shieldDisabled(context).sorted(),
+        speedLimitKbps = speedLimitKbps(context),
+        fragments = fragments(context),
+        wifiOnly = wifiOnly(context),
+        filenameTemplate = filenameTemplate(context),
+        subtitleLangs = subtitleLangs(context).sorted(),
+        subtitleEmbed = subtitleEmbed(context),
+        audioContainer = audioContainer(context),
+        scheduleMinutes = scheduleMinutes(context),
+        privateFolder = privateFolder(context)
+    )
+
+    fun applyBackup(context: Context, settings: BackupCodec.Settings) {
+        val app = context.applicationContext
+        store(app).edit()
+            .putBoolean(KEY_LIGHT, settings.lightTheme)
+            .putString(KEY_SEARCH, SearchEngine.fromName(settings.searchEngine).name)
+            .putStringSet(KEY_SHIELD_OFF, settings.shieldDisabled.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet())
+            .putInt(KEY_SPEED_LIMIT, settings.speedLimitKbps.coerceAtLeast(0))
+            .putInt(KEY_FRAGMENTS, Fragments.normalize(settings.fragments))
+            .putBoolean(KEY_WIFI_ONLY, settings.wifiOnly)
+            .putString(KEY_TEMPLATE, Templates.normalize(settings.filenameTemplate))
+            .putStringSet(KEY_SUB_LANGS, settings.subtitleLangs.toSet())
+            .putBoolean(KEY_SUB_EMBED, settings.subtitleEmbed)
+            .putString(KEY_AUDIO_CONTAINER, if (settings.audioContainer in setOf("m4a", "mp3", "opus", "flac")) settings.audioContainer else "mp3")
+            .putInt(KEY_SCHEDULE, if (settings.scheduleMinutes < 0) ScheduleTime.OFF else settings.scheduleMinutes % 1440)
+            .putBoolean(KEY_PRIVATE_FOLDER, settings.privateFolder)
+            .apply()
+        try {
+            ScheduleAlarm.arm(app)
+        } catch (_: Throwable) {
+        }
+        try {
+            Files.syncPrivateMarker(app)
+        } catch (_: Throwable) {
+        }
     }
 }
 

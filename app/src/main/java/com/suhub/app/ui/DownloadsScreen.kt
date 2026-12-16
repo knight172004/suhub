@@ -303,6 +303,14 @@ private fun DoneRow(task: Task, onPlay: (() -> Unit)?) {
                     fontSize = 12.sp
                 )
             }
+            if (task.duplicateOf.isNotBlank()) {
+                Spacer(Modifier.height(Tokens.Space4.dp))
+                Text(
+                    text = "Duplicate of " + task.duplicateOf,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
             Spacer(Modifier.height(Tokens.Space8.dp))
             Row(
                 horizontalArrangement = Arrangement.End,

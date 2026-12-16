@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.suhub.app.FileOps
 import com.suhub.app.Files
 import com.suhub.app.Library
 import com.suhub.app.LibraryFile
@@ -64,6 +65,8 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
     var sortMenu by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Task?>(null) }
+    var moveTarget by remember { mutableStateOf<Task?>(null) }
+    var moveError by remember { mutableStateOf<String?>(null) }
 
     val done = state.tasks.filter { it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
     val all = Library.files(done)
@@ -180,7 +183,11 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
                                 index
                             )
                         },
-                        onRename = { renameTarget = file.task }
+                        onRename = { renameTarget = file.task },
+                        onMove = {
+                            moveError = null
+                            moveTarget = file.task
+                        }
                     )
                     Spacer(Modifier.height(Tokens.Space8.dp))
                 }
@@ -191,6 +198,35 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
 
     renameTarget?.let { task ->
         RenameDialog(task = task, onDismiss = { renameTarget = null })
+    }
+
+    moveTarget?.let { task ->
+        MoveFileDialog(
+            fileName = task.fileName.ifBlank { task.title },
+            error = moveError,
+            onDismiss = {
+                moveTarget = null
+                moveError = null
+            },
+            onPick = { dest ->
+                val ref = FileOps.FileRef(task.fileUri ?: "", task.fileName, task.sizeBytes, "")
+                when (val result = FileOps.move(context, ref, dest)) {
+                    is FileOps.MoveResult.Moved -> {
+                        Queue.update(task.id) {
+                            it.copy(
+                                fileUri = result.ref.uri,
+                                fileName = result.ref.name,
+                                sizeBytes = result.ref.sizeBytes
+                            )
+                        }
+                        moveTarget = null
+                        moveError = null
+                    }
+                    FileOps.MoveResult.SameFolder -> moveError = "Already in that folder"
+                    FileOps.MoveResult.Failed -> moveError = "Could not move this file"
+                }
+            }
+        )
     }
 }
 
@@ -209,7 +245,7 @@ fun Task.toPlayerItem(): PlayerItem =
     )
 
 @Composable
-private fun LibraryRow(file: LibraryFile, onPlay: () -> Unit, onRename: () -> Unit) {
+private fun LibraryRow(file: LibraryFile, onPlay: () -> Unit, onRename: () -> Unit, onMove: () -> Unit) {
     val context = LocalContext.current
     val task = file.task
     var menu by remember { mutableStateOf(false) }
@@ -238,6 +274,7 @@ private fun LibraryRow(file: LibraryFile, onPlay: () -> Unit, onRename: () -> Un
                 bits.add(Files.human(task.sizeBytes))
                 val stamp = if (task.finishedAt > 0L) task.finishedAt else task.createdAt
                 if (stamp > 0L) bits.add(formatDate(stamp))
+                if (task.duplicateOf.isNotBlank()) bits.add("Duplicate of " + task.duplicateOf)
                 Text(
                     text = bits.joinToString(" · "),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -274,6 +311,13 @@ private fun LibraryRow(file: LibraryFile, onPlay: () -> Unit, onRename: () -> Un
                         onClick = {
                             menu = false
                             onRename()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Move") },
+                        onClick = {
+                            menu = false
+                            onMove()
                         }
                     )
                     DropdownMenuItem(
@@ -323,7 +367,7 @@ private fun RenameDialog(task: Task, onDismiss: () -> Unit) {
             TextButton(onClick = {
                 val result = Renames.rename(context, task, text)
                 if (result != null) {
-                    Queue.update(task.id) { it.copy(fileName = result) }
+                    Queue.update(task.id) { it.copy(fileName = result.name, fileUri = result.uri) }
                     onDismiss()
                 } else {
                     failed = true

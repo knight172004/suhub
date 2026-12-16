@@ -36,6 +36,7 @@ object QueueCodec {
             o.put("quality", task.quality)
             o.put("sourceHash", task.sourceHash)
             o.put("checksum", task.checksum)
+            o.put("duplicateOf", task.duplicateOf)
             o.put("createdAt", task.createdAt)
             o.put("finishedAt", task.finishedAt)
             arr.put(o)
@@ -95,6 +96,7 @@ object QueueCodec {
                         quality = o.optString("quality", ""),
                         sourceHash = o.optString("sourceHash", ""),
                         checksum = o.optString("checksum", ""),
+                        duplicateOf = o.optString("duplicateOf", ""),
                         createdAt = o.optLong("createdAt", 0L),
                         finishedAt = o.optLong("finishedAt", 0L)
                     )

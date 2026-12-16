@@ -100,6 +100,10 @@ object DirectDownloader {
             val saved = Files.exportDirect(context, outFile, name)
             val title = name.substringBeforeLast('.', name).ifBlank { task.title.ifBlank { name } }
             val finishedAt = System.currentTimeMillis()
+            val existingFiles = Queue.snapshot().tasks
+                .filter { it.id != task.id && it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
+                .map { FileEntry(it.fileUri.orEmpty(), it.fileName, it.sizeBytes) }
+            val duplicateOf = FileDuplicates.duplicateName(saved.name, saved.size, saved.uri, existingFiles)
             Queue.update(task.id) {
                 it.copy(
                     status = TaskStatus.DONE,
@@ -112,6 +116,7 @@ object DirectDownloader {
                     sizeBytes = saved.size,
                     error = null,
                     checksum = verified,
+                    duplicateOf = duplicateOf,
                     finishedAt = finishedAt
                 )
             }

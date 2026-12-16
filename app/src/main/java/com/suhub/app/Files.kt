@@ -7,16 +7,31 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
+import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
 import java.util.Locale
 
 object Files {
     private const val SUBDIR = "Suhub"
+    private const val PRIVATE_DIR = "private_downloads"
+    private const val DAY_MS = 24L * 60L * 60L * 1000L
+    private const val LOG_MAX_AGE_MS = 7L * DAY_MS
 
     data class Saved(val uri: String, val path: String?, val size: Long, val name: String)
+
+    data class TreeDoc(val name: String, val uri: Uri, val sizeBytes: Long, val directory: Boolean)
+
+    data class CleanupStats(
+        val tempBytes: Long,
+        val orphanBytes: Long,
+        val orphanCount: Int,
+        val logBytes: Long,
+        val logCount: Int
+    )
 
     fun tempRoot(context: Context): File = File(context.filesDir, "downloads")
 
@@ -68,7 +83,23 @@ object Files {
         return name
     }
 
-    /** Copies a finished temp file into the public Movies/Suhub or Music/Suhub collection. */
+    /** A content URI for a file in the app's private download folder, so other apps can open it. */
+    fun contentUriForFile(context: Context, file: File): Uri =
+        FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+
+    /** Maps a URI of the app's own private download provider back to its file, null otherwise. */
+    fun localFile(context: Context, uriStr: String): File? {
+        if (!uriStr.startsWith("content://")) return null
+        val uri = Uri.parse(uriStr)
+        if (uri.authority != context.packageName + ".fileprovider") return null
+        val segs = uri.pathSegments
+        if (segs.size < 2 || segs[0] != "private") return null
+        val name = segs.drop(1).joinToString("/")
+        if (name.contains("..")) return null
+        return File(File(context.filesDir, PRIVATE_DIR), name)
+    }
+
+    /** Copies a finished temp file into the chosen folder, the private folder or Movies/Music/Suhub. */
     fun export(context: Context, src: File, name: String, audio: Boolean): Saved =
         exportInternal(context, src, name, if (audio) 1 else 0)
 
@@ -85,11 +116,67 @@ object Files {
 
     private fun exportInternal(context: Context, src: File, name: String, kind: Int): Saved {
         val clean = safeName(name)
+        val tree = Prefs.downloadTree(context)
+        if (tree.isNotEmpty()) {
+            val saved = try {
+                exportTree(context, Uri.parse(tree), src, clean)
+            } catch (_: Throwable) {
+                null
+            }
+            if (saved != null) return saved
+        }
+        if (Prefs.privateFolder(context)) {
+            return exportPrivate(context, src, clean)
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             exportQ(context, src, clean, kind)
         } else {
             exportLegacy(src, clean, kind)
         }
+    }
+
+    private fun exportTree(context: Context, tree: Uri, src: File, name: String): Saved {
+        val resolver = context.contentResolver
+        val treeId = DocumentsContract.getTreeDocumentId(tree)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
+        val taken = treeDocuments(context, tree).map { it.name }.toSet()
+        val target = uniqueName(taken, name)
+        val docUri = DocumentsContract.createDocument(resolver, parent, mimeFor(target), target)
+            ?: throw IOException("Could not create file in chosen folder")
+        try {
+            val out = resolver.openOutputStream(docUri) ?: throw IOException("Could not open chosen file")
+            out.use { output ->
+                src.inputStream().use { input -> input.copyTo(output, 128 * 1024) }
+            }
+            val savedName = queryDisplayName(context, docUri)?.ifBlank { target } ?: target
+            return Saved(docUri.toString(), null, src.length(), savedName)
+        } catch (t: Throwable) {
+            try {
+                DocumentsContract.deleteDocument(resolver, docUri)
+            } catch (_: Throwable) {
+            }
+            throw t
+        }
+    }
+
+    private fun exportPrivate(context: Context, src: File, name: String): Saved {
+        val dir = File(context.filesDir, PRIVATE_DIR)
+        if (!dir.exists()) dir.mkdirs()
+        try {
+            val marker = File(dir, ".nomedia")
+            if (!marker.exists()) marker.createNewFile()
+        } catch (_: Throwable) {
+        }
+        val taken = dir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
+        val target = uniqueName(taken, name)
+        val file = File(dir, target)
+        src.copyTo(file, overwrite = true)
+        val uri = try {
+            contentUriForFile(context, file).toString()
+        } catch (_: Throwable) {
+            file.absolutePath
+        }
+        return Saved(uri, file.absolutePath, file.length(), target)
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -153,6 +240,220 @@ object Files {
         return Saved("", target.absolutePath, target.length(), target.name)
     }
 
+    fun uniqueName(taken: Set<String>, name: String): String {
+        if (taken.none { it.equals(name, ignoreCase = true) }) return name
+        val base = name.substringBeforeLast('.', name)
+        val ext = if (name.contains('.') && name.lastIndexOf('.') > 0) "." + name.substringAfterLast('.') else ""
+        var i = 1
+        while (true) {
+            val candidate = "$base ($i)$ext"
+            if (taken.none { it.equals(candidate, ignoreCase = true) }) return candidate
+            i++
+        }
+    }
+
+    /** Direct children of a persisted SAF tree folder. */
+    fun treeDocuments(context: Context, tree: Uri): List<TreeDoc> {
+        val resolver = context.contentResolver
+        val treeId = try {
+            DocumentsContract.getTreeDocumentId(tree)
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId)
+        val out = ArrayList<TreeDoc>()
+        try {
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_SIZE,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null,
+                null,
+                null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
+                    val name = c.getString(1) ?: continue
+                    val size = if (c.isNull(2)) 0L else c.getLong(2)
+                    val mime = if (c.isNull(3)) "" else c.getString(3).orEmpty()
+                    out.add(
+                        TreeDoc(
+                            name = name,
+                            uri = DocumentsContract.buildDocumentUriUsingTree(tree, id),
+                            sizeBytes = size,
+                            directory = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                        )
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    fun queryDisplayName(context: Context, uri: Uri): String? = try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** Persists the picked SAF tree permission and stores its URI as the download folder. */
+    fun setDownloadTree(context: Context, uri: Uri): Boolean {
+        val app = context.applicationContext
+        return try {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            app.contentResolver.takePersistableUriPermission(uri, flags)
+            Prefs.setDownloadTree(app, uri.toString())
+            Prefs.setPrivateMarkerCreated(app, false)
+            if (Prefs.privateFolder(app)) syncPrivateMarker(app)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** Drops the chosen folder and goes back to Movies/Suhub and Music/Suhub. */
+    fun clearDownloadTree(context: Context) {
+        val app = context.applicationContext
+        val tree = Prefs.downloadTree(app)
+        Prefs.setDownloadTree(app, "")
+        if (tree.isNotEmpty()) {
+            try {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                app.contentResolver.releasePersistableUriPermission(Uri.parse(tree), flags)
+            } catch (_: Throwable) {
+            }
+        }
+        Prefs.setPrivateMarkerCreated(app, false)
+        if (Prefs.privateFolder(app)) syncPrivateMarker(app)
+    }
+
+    fun treeLabel(context: Context): String {
+        val tree = Prefs.downloadTree(context)
+        if (tree.isEmpty()) return ""
+        val id = try {
+            DocumentsContract.getTreeDocumentId(Uri.parse(tree))
+        } catch (_: Throwable) {
+            ""
+        }
+        val afterColon = id.substringAfter(':', id).trim('/')
+        val name = afterColon.substringAfterLast('/')
+        return name.ifEmpty { id.ifEmpty { "Chosen folder" } }
+    }
+
+    fun downloadFolderLabel(context: Context): String {
+        if (Prefs.downloadTree(context).isNotEmpty()) return "Chosen folder: " + treeLabel(context)
+        if (Prefs.privateFolder(context)) return "Private folder (app storage)"
+        return "Movies/Suhub, Music/Suhub"
+    }
+
+    /** Path of the volume downloads are written to, for the free-space read and pre-download check. */
+    fun downloadVolumePath(context: Context): String {
+        val tree = Prefs.downloadTree(context)
+        if (tree.isNotEmpty()) {
+            val id = try {
+                DocumentsContract.getTreeDocumentId(Uri.parse(tree))
+            } catch (_: Throwable) {
+                ""
+            }
+            if (id.startsWith("raw:")) {
+                val path = id.removePrefix("raw:")
+                if (path.startsWith("/storage/")) {
+                    val volume = path.removePrefix("/storage/").substringBefore('/')
+                    if (volume.isNotEmpty()) return "/storage/$volume"
+                }
+                if (path.startsWith("/")) return path
+            }
+            return Environment.getExternalStorageDirectory().absolutePath
+        }
+        if (Prefs.privateFolder(context)) return context.filesDir.absolutePath
+        return Environment.getExternalStorageDirectory().absolutePath
+    }
+
+    /**
+     * Places or removes the .nomedia marker for the private folder option: inside the chosen
+     * SAF folder when one is set, otherwise inside the app-storage private download folder.
+     */
+    fun syncPrivateMarker(context: Context): Boolean {
+        val app = context.applicationContext
+        val tree = Prefs.downloadTree(app)
+        val want = Prefs.privateFolder(app)
+        if (tree.isNotEmpty()) {
+            val uri = Uri.parse(tree)
+            val docs = treeDocuments(app, uri)
+            val existing = docs.firstOrNull { it.name == ".nomedia" }
+            return if (want) {
+                if (existing != null) {
+                    Prefs.setPrivateMarkerCreated(app, false)
+                    true
+                } else {
+                    val created = createNoMediaDoc(app, uri)
+                    if (created) Prefs.setPrivateMarkerCreated(app, true)
+                    created
+                }
+            } else {
+                if (existing != null && Prefs.privateMarkerCreated(app)) {
+                    val removed = try {
+                        DocumentsContract.deleteDocument(app.contentResolver, existing.uri)
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (removed) Prefs.setPrivateMarkerCreated(app, false)
+                    removed
+                } else {
+                    Prefs.setPrivateMarkerCreated(app, false)
+                    true
+                }
+            }
+        }
+        Prefs.setPrivateMarkerCreated(app, false)
+        if (!want) return true
+        return try {
+            val dir = File(app.filesDir, PRIVATE_DIR)
+            if (!dir.exists()) dir.mkdirs()
+            val marker = File(dir, ".nomedia")
+            if (!marker.exists()) marker.createNewFile()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun createNoMediaDoc(context: Context, tree: Uri): Boolean {
+        val resolver = context.contentResolver
+        return try {
+            val treeId = DocumentsContract.getTreeDocumentId(tree)
+            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
+            var doc = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", ".nomedia")
+                ?: return false
+            var name = queryDisplayName(context, doc)
+            if (name != null && name != ".nomedia") {
+                val renamed = try {
+                    DocumentsContract.renameDocument(resolver, doc, ".nomedia")
+                } catch (_: Throwable) {
+                    null
+                }
+                if (renamed != null) {
+                    doc = renamed
+                    name = queryDisplayName(context, doc)
+                }
+            }
+            name == ".nomedia"
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun open(context: Context, task: Task): Boolean {
         val uriStr = task.fileUri ?: return false
         val uri = Uri.parse(uriStr)
@@ -183,22 +484,23 @@ object Files {
     }
 
     fun deleteFile(context: Context, task: Task): Boolean {
-        return try {
-            val uriStr = task.fileUri
-            if (!uriStr.isNullOrEmpty()) {
-                context.contentResolver.delete(Uri.parse(uriStr), null, null) >= 0
-            } else {
-                true
-            }
-        } catch (_: Throwable) {
-            false
-        }
+        val uriStr = task.fileUri ?: return true
+        if (uriStr.isBlank()) return true
+        return FileOps.delete(context, uriStr)
     }
 
-    fun freeBytes(context: Context): Long = try {
-        StatFs(context.filesDir.absolutePath).availableBytes
-    } catch (_: Throwable) {
-        0L
+    /** Free space on the volume the downloads actually go to. */
+    fun freeBytes(context: Context): Long {
+        val path = downloadVolumePath(context)
+        return try {
+            StatFs(path).availableBytes
+        } catch (_: Throwable) {
+            try {
+                StatFs(context.filesDir.absolutePath).availableBytes
+            } catch (_: Throwable) {
+                0L
+            }
+        }
     }
 
     fun dirSize(dir: File?): Long {
@@ -230,5 +532,94 @@ object Files {
         } catch (_: Throwable) {
         }
         return before
+    }
+
+    private fun oldLogFiles(context: Context): List<File> {
+        val cutoff = System.currentTimeMillis() - LOG_MAX_AGE_MS
+        val root = context.applicationContext.filesDir
+        val out = ArrayList<File>()
+        try {
+            root.listFiles()?.forEach { f ->
+                val isLog = (f.isFile && f.name.endsWith(".log", ignoreCase = true)) ||
+                    (f.isDirectory && f.name.equals("logs", ignoreCase = true))
+                if (isLog && f.lastModified() < cutoff) out.add(f)
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    fun cleanupStats(context: Context, activeIds: Set<String>): CleanupStats {
+        val app = context.applicationContext
+        val root = tempRoot(app)
+        val children = try {
+            root.listFiles()?.toList() ?: emptyList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        var orphanBytes = 0L
+        var orphanCount = 0
+        children.forEach { child ->
+            if (child.name !in activeIds) {
+                orphanCount++
+                orphanBytes += dirSize(child)
+            }
+        }
+        val logs = oldLogFiles(app)
+        return CleanupStats(
+            tempBytes = dirSize(root),
+            orphanBytes = orphanBytes,
+            orphanCount = orphanCount,
+            logBytes = logs.sumOf { dirSize(it) },
+            logCount = logs.size
+        )
+    }
+
+    /** Removes temp folders not tied to an active task and old logs; returns bytes freed. */
+    fun clean(context: Context, activeIds: Set<String>): Long {
+        val app = context.applicationContext
+        var freed = 0L
+        val root = tempRoot(app)
+        try {
+            root.listFiles()?.toList()?.forEach { child ->
+                if (child.name !in activeIds) {
+                    val before = dirSize(child)
+                    val removed = try {
+                        child.deleteRecursively()
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (removed) freed += before
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        oldLogFiles(app).forEach { f ->
+            val before = dirSize(f)
+            val removed = try {
+                f.deleteRecursively()
+            } catch (_: Throwable) {
+                false
+            }
+            if (removed) freed += before
+        }
+        return freed
+    }
+
+    /** On app start, removes temp folders left behind for more than a day. */
+    fun cleanOldTemp(context: Context) {
+        val now = System.currentTimeMillis()
+        val root = tempRoot(context.applicationContext)
+        try {
+            root.listFiles()?.forEach { child ->
+                if (now - child.lastModified() > DAY_MS) {
+                    try {
+                        child.deleteRecursively()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
     }
 }

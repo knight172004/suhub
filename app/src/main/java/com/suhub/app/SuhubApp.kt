@@ -8,5 +8,11 @@ class SuhubApp : Application() {
         Queue.init(this)
         Engine.prepare(this)
         ScheduleAlarm.arm(this)
+        Thread {
+            try {
+                Files.cleanOldTemp(this)
+            } catch (_: Throwable) {
+            }
+        }.start()
     }
 }

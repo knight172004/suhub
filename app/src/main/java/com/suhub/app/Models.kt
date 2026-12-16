@@ -32,6 +32,8 @@ data class Task(
     val sourceHash: String = "",
     /** Empty when no check ran, "ok" when the file matched its source hash. */
     val checksum: String = "",
+    /** Name of an existing downloaded file with the same name and size, empty when none. */
+    val duplicateOf: String = "",
     /** Recent speed samples in bytes per second for the running row chart; not persisted. */
     val speedSamples: List<Long> = emptyList(),
     val createdAt: Long = 0L,
