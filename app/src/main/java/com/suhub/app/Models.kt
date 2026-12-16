@@ -19,7 +19,13 @@ data class Task(
     val error: String? = null,
     val fileUri: String? = null,
     val fileName: String = "",
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val referer: String = "",
+    val userAgent: String = "",
+    val cookie: String = "",
+    val cookieHost: String = "",
+    val direct: Boolean = false,
+    val fallbackUrl: String? = null
 )
 
 /** What a link looks like before anything is downloaded. */
