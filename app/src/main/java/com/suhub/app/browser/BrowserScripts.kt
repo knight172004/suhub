@@ -170,13 +170,144 @@ object BrowserScripts {
   } catch (e) {}
 """
 
-    fun pageScript(shieldOn: Boolean): String {
+    private const val FINGERPRINT_NOISE = """
+  try {
+    if (!window.__suhubFp) {
+      window.__suhubFp = true;
+      var fpSeed = (Date.now() % 255) + 1;
+      var fpBump = function(data) {
+        try {
+          for (var i = 0; i < data.length; i += 4) {
+            var n = ((i * 7 + fpSeed) % 3) - 1;
+            data[i] = Math.max(0, Math.min(255, data[i] + n));
+          }
+        } catch (e) {}
+        return data;
+      };
+      var fpOrigGet = CanvasRenderingContext2D.prototype.getImageData;
+      if (fpOrigGet) {
+        CanvasRenderingContext2D.prototype.getImageData = function() {
+          var out = fpOrigGet.apply(this, arguments);
+          try { fpBump(out.data); } catch (e) {}
+          return out;
+        };
+      }
+      var fpOrigTo = HTMLCanvasElement.prototype.toDataURL;
+      if (fpOrigTo) {
+        HTMLCanvasElement.prototype.toDataURL = function() {
+          try {
+            var w = this.width, h = this.height;
+            if (w > 0 && h > 0 && w * h <= 2000000 && this.getContext) {
+              var c = document.createElement('canvas');
+              c.width = w; c.height = h;
+              var cx = c.getContext('2d');
+              if (cx) {
+                cx.drawImage(this, 0, 0);
+                var d = cx.getImageData(0, 0, Math.min(w, 64), Math.min(h, 64));
+                fpBump(d.data);
+                cx.putImageData(d, 0, 0);
+                var args = Array.prototype.slice.call(arguments);
+                if (!args[0]) args[0] = 'image/png';
+                return fpOrigTo.apply(c, args);
+              }
+            }
+          } catch (e) {}
+          return fpOrigTo.apply(this, arguments);
+        };
+      }
+      var patchGl = function(proto) {
+        if (!proto) return;
+        try {
+          var origParam = proto.getParameter;
+          if (origParam) {
+            proto.getParameter = function(p) {
+              try {
+                if (p === 37445) return 'Suhub';
+                if (p === 37446) return 'Suhub WebGL';
+              } catch (e) {}
+              return origParam.apply(this, arguments);
+            };
+          }
+          var origRead = proto.readPixels;
+          if (origRead) {
+            proto.readPixels = function(x, y, w, h, format, type, pixels) {
+              var r = origRead.apply(this, arguments);
+              try { if (pixels && pixels.length) fpBump(pixels); } catch (e) {}
+              return r;
+            };
+          }
+        } catch (e) {}
+      };
+      patchGl(window.WebGLRenderingContext && WebGLRenderingContext.prototype);
+      patchGl(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype);
+    }
+  } catch (e) {}
+"""
+
+    fun pageScript(shieldOn: Boolean, fingerprintNoise: Boolean = false): String {
         val shield = if (shieldOn) "true" else "false"
-        val extra = if (shieldOn) SHIELD_EXTRA else ""
+        val fp = if (fingerprintNoise) FINGERPRINT_NOISE else ""
         return "(function(){\n  var shield = " + shield + ";\n" +
             MEDIA_HOOK +
-            "  if (!shield) return;\n" +
+            "  if (shield) {\n" +
             SHIELD_EXTRA +
+            "  }\n" +
+            fp +
             "})();"
     }
+
+    fun readerScript(): String = """
+(function(){
+  try {
+    var root = document.querySelector('article') || document.querySelector('main') || document.body;
+    var html = root ? root.innerHTML : '';
+    SuhubBridge.reader(JSON.stringify({ title: document.title || '', html: html, base: location.href }));
+  } catch (e) {
+    try {
+      SuhubBridge.reader(JSON.stringify({ title: document.title || '', html: document.body ? document.body.innerHTML : '', base: location.href }));
+    } catch (e2) {}
+  }
+})();
+"""
+
+    fun snapshotScript(): String = """
+(function(){
+  try {
+    var clone = document.documentElement.cloneNode(true);
+    try {
+      var scripts = clone.querySelectorAll('script');
+      for (var s = scripts.length - 1; s >= 0; s--) {
+        if (scripts[s].parentNode) scripts[s].parentNode.removeChild(scripts[s]);
+      }
+    } catch (e) {}
+    var images = [];
+    try {
+      var imgs = clone.querySelectorAll('img');
+      for (var i = 0; i < imgs.length; i++) {
+        var img = imgs[i];
+        var src = img.getAttribute('src') || '';
+        var abs = '';
+        try {
+          if (img.src) abs = img.src;
+          if (!abs && src) abs = new URL(src, location.href).href;
+        } catch (e) {}
+        img.removeAttribute('srcset');
+        if (abs && (abs.indexOf('http://') === 0 || abs.indexOf('https://') === 0)) {
+          var token = 'suhub-img-' + images.length;
+          images.push(abs);
+          img.setAttribute('src', token);
+        } else {
+          img.setAttribute('src', src);
+        }
+      }
+    } catch (e) {}
+    var html = '<!DOCTYPE html>\n' + clone.outerHTML;
+    SuhubBridge.snapshot(JSON.stringify({ title: document.title || '', html: html, base: location.href, images: images }));
+  } catch (e) {
+    try {
+      SuhubBridge.snapshot(JSON.stringify({ title: document.title || '', html: document.documentElement.outerHTML, base: location.href, images: [] }));
+    } catch (e2) {}
+  }
+})();
+"""
 }

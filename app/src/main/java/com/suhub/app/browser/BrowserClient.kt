@@ -7,6 +7,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.suhub.app.Prefs
 import java.io.ByteArrayInputStream
+import java.util.Locale
 
 /** What the WebView client needs from the controller. */
 interface BrowserHost {
@@ -21,6 +22,7 @@ interface BrowserHost {
     fun onMediaFound(tab: BrowserTab, item: MediaItem, pageUrl: String)
     fun injectPageScripts(web: WebView, tab: BrowserTab)
     fun fileLink(tab: BrowserTab, url: String, userAgent: String, disposition: String?, mime: String?, length: Long)
+    fun applySiteSettings(web: WebView?, url: String?)
 }
 
 /** Network level blocking, media sniffing, direct file interception and navigation hooks. */
@@ -36,15 +38,30 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
             MediaClassifier.itemFor(url, pageUrl)?.let { item -> host.onMediaFound(tab, item, pageUrl) }
         }
         val pageHost = BrowserUrl.hostOf(pageUrl)
+        if (pageHost.isNotEmpty() && !SitePerms.images(host.appContext, pageHost) && isImageRequest(request, url)) {
+            return empty()
+        }
         val rules = host.hostRules
         if (Prefs.isShieldOn(host.appContext, pageHost) && rules.isNotEmpty()) {
             val accept = request.requestHeaders?.get("Accept")
             if (Blocker.isBlocked(url, true, rules, request.isForMainFrame, accept)) {
                 if (tab != null) host.onBlockedRequest(tab)
-                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                return empty()
             }
         }
         return null
+    }
+
+    private fun empty(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+    private fun isImageRequest(request: WebResourceRequest, url: String): Boolean {
+        val accept = request.requestHeaders?.get("Accept")?.lowercase(Locale.US) ?: ""
+        if (accept.startsWith("image/")) return true
+        val path = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+        return path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
+            path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".bmp") ||
+            path.endsWith(".svg") || path.endsWith(".ico") || path.endsWith(".avif")
     }
 
     private var activeTab: BrowserTab? = null
@@ -64,6 +81,10 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
             host.fileLink(tab, url, view?.settings?.userAgentString ?: "", null, null, 0L)
             return true
         }
+        if (tab != null) {
+            host.setPageUrl(tab, url)
+            host.applySiteSettings(view, url)
+        }
         return false
     }
 
@@ -72,6 +93,7 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         val tab = activeTab ?: return
         if (url == null || !BrowserUrl.isHttp(url)) return
         host.setPageUrl(tab, url)
+        host.applySiteSettings(view, url)
         host.onPageStartedUi(tab, url, view?.canGoBack() ?: false, view?.canGoForward() ?: false)
     }
 
