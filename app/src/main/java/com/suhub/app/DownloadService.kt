@@ -192,6 +192,18 @@ class DownloadService : Service() {
                 return
             }
 
+            if (task.mode == Mode.AUDIO && !Engine.isFfmpegReady) {
+                Queue.update(task.id) {
+                    it.copy(
+                        status = TaskStatus.FAILED,
+                        speed = "",
+                        eta = -1L,
+                        error = "Audio conversion needs ffmpeg, which is not available"
+                    )
+                }
+                return
+            }
+
             val request = YoutubeDLRequest(task.url)
             request.addOption("--no-mtime")
             request.addOption("--no-playlist")
@@ -202,14 +214,32 @@ class DownloadService : Service() {
             if (task.referer.isNotBlank()) request.addOption("--referer", task.referer)
             val pageCookie = HeaderScope.cookieFor(task.cookieHost, task.url, task.cookie)
             if (pageCookie.isNotBlank()) request.addOption("--add-header", "Cookie: " + pageCookie)
-            request.addOption("-o", File(tempDir, "%(title).120B.%(ext)s").absolutePath)
 
+            val templateQuality = task.quality.ifBlank {
+                if (task.mode == Mode.AUDIO) "audio" else "video"
+            }
+            val templateIndex = if (task.playlistIndex > 0) task.playlistIndex else 1
+            val outputPattern = Templates.toYtdlp(
+                Prefs.filenameTemplate(this),
+                quality = templateQuality,
+                date = Templates.today(),
+                index = templateIndex
+            )
+            request.addOption("-o", File(tempDir, outputPattern).absolutePath)
+
+            var sidecarSubs = false
             when (task.mode) {
                 Mode.AUDIO -> {
-                    request.addOption("-f", "ba/b")
+                    val container = task.audioContainer.trim().lowercase()
+                    val audioContainer = if (container in AUDIO_CONTAINERS) container else "mp3"
+                    if (!task.formatId.isNullOrBlank()) {
+                        request.addOption("-f", task.formatId)
+                    } else {
+                        request.addOption("-f", "ba/b")
+                    }
                     request.addOption("-x")
-                    request.addOption("--audio-format", "mp3")
-                    request.addOption("--audio-quality", "0")
+                    request.addOption("--audio-format", audioContainer)
+                    if (audioContainer != "flac") request.addOption("--audio-quality", "0")
                     request.addOption("--embed-thumbnail")
                     request.addOption("--add-metadata")
                 }
@@ -220,6 +250,28 @@ class DownloadService : Service() {
                         request.addOption("-f", "bv*+ba/b")
                     }
                     request.addOption("--merge-output-format", "mp4")
+                    val subLangs = Prefs.subtitleLangs(this)
+                    if (subLangs.isNotEmpty()) {
+                        val embed = Prefs.subtitleEmbed(this)
+                        if (embed && !Engine.isFfmpegReady) {
+                            // Embedding needs ffmpeg: skip subtitles cleanly instead of failing the download.
+                        } else {
+                            request.addOption("--write-subs")
+                            val auto = subLangs.contains("auto")
+                            val explicit = subLangs.filter { it != "auto" }.sorted()
+                            if (auto) request.addOption("--write-auto-subs")
+                            request.addOption(
+                                "--sub-langs",
+                                if (explicit.isEmpty()) "all,-live_chat" else explicit.joinToString(",")
+                            )
+                            request.addOption("--sub-format", "srt/vtt/best")
+                            if (embed) {
+                                request.addOption("--embed-subs")
+                            } else {
+                                sidecarSubs = true
+                            }
+                        }
+                    }
                 }
             }
 
@@ -240,6 +292,14 @@ class DownloadService : Service() {
 
             val output = pickOutput(tempDir) ?: throw IOException("No output file was produced")
             val saved = Files.export(this, output, output.name, task.mode == Mode.AUDIO)
+            if (sidecarSubs) {
+                try {
+                    tempDir.listFiles()
+                        ?.filter { it.isFile && it != output && SUBTITLE_EXTS.contains(it.extension.lowercase()) }
+                        ?.forEach { sub -> Files.exportDirect(this, sub, sub.name) }
+                } catch (_: Throwable) {
+                }
+            }
             val title = output.nameWithoutExtension.ifBlank { task.title }
             val finishedAt = System.currentTimeMillis()
             Queue.update(task.id) {
@@ -392,6 +452,8 @@ class DownloadService : Service() {
         private const val EXTRA_ID = "id"
 
         private val SPEED = Regex("""at\s+([0-9]+(?:\.[0-9]+)?\s*[KMG]?i?B/s)""")
+        private val AUDIO_CONTAINERS = setOf("m4a", "mp3", "opus", "flac")
+        private val SUBTITLE_EXTS = setOf("vtt", "srt", "ass", "ssa")
 
         fun start(context: Context) {
             val intent = Intent(context, DownloadService::class.java).setAction(ACTION_PROCESS)
