@@ -108,6 +108,12 @@ class DownloadService : Service() {
     private suspend fun worker() {
         while (true) {
             if (Queue.isPaused()) break
+            if (Prefs.wifiOnly(this) && !Net.isWifi(this)) {
+                if (Queue.snapshot().tasks.none { it.status == TaskStatus.QUEUED }) break
+                notifyWaitingForWifi()
+                delay(2000L)
+                continue
+            }
             val task = Queue.claimNext() ?: break
             running.add(task.id)
             try {
@@ -115,6 +121,21 @@ class DownloadService : Service() {
             } finally {
                 running.remove(task.id)
             }
+        }
+    }
+
+    private fun notifyWaitingForWifi() {
+        val now = System.currentTimeMillis()
+        if (now - lastNotifyAt < 1500L) return
+        lastNotifyAt = now
+        val notification: Notification = builder()
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText("Waiting for Wi-Fi")
+            .setProgress(0, 0, true)
+            .build()
+        try {
+            NotificationManagerCompat.from(this).notify(NOTIF_ID, notification)
+        } catch (_: Throwable) {
         }
     }
 
@@ -176,6 +197,7 @@ class DownloadService : Service() {
             request.addOption("--no-playlist")
             request.addOption("--retries", "3")
             request.addOption("--fragment-retries", "3")
+            SpeedLimit.ytdlpArg(Prefs.speedLimitKbps(this))?.let { request.addOption("--limit-rate", it) }
             request.addOption("--user-agent", task.userAgent.ifBlank { PreviewReader.USER_AGENT })
             if (task.referer.isNotBlank()) request.addOption("--referer", task.referer)
             val pageCookie = HeaderScope.cookieFor(task.cookieHost, task.url, task.cookie)
@@ -219,6 +241,7 @@ class DownloadService : Service() {
             val output = pickOutput(tempDir) ?: throw IOException("No output file was produced")
             val saved = Files.export(this, output, output.name, task.mode == Mode.AUDIO)
             val title = output.nameWithoutExtension.ifBlank { task.title }
+            val finishedAt = System.currentTimeMillis()
             Queue.update(task.id) {
                 it.copy(
                     status = TaskStatus.DONE,
@@ -229,14 +252,22 @@ class DownloadService : Service() {
                     fileUri = saved.uri,
                     fileName = saved.name,
                     sizeBytes = saved.size,
-                    error = null
+                    error = null,
+                    finishedAt = finishedAt
                 )
             }
+            Queue.snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(this, it) }
             notifyProgress(title, 100, "")
         } catch (canceled: YoutubeDL.CanceledException) {
             Queue.cancel(task.id)
         } catch (t: Throwable) {
             if (Queue.statusOf(task.id) != TaskStatus.CANCELLED) {
+                if (Prefs.wifiOnly(this) && !Net.isWifi(this)) {
+                    Queue.update(task.id) {
+                        it.copy(status = TaskStatus.QUEUED, progress = 0f, speed = "", eta = -1L, error = null)
+                    }
+                    return
+                }
                 val message = (t.message ?: "Download failed")
                     .replace("ERROR: ", "")
                     .lineSequence()
