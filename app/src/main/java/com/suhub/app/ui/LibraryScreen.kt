@@ -1,0 +1,343 @@
+package com.suhub.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.suhub.app.Files
+import com.suhub.app.Library
+import com.suhub.app.LibraryFile
+import com.suhub.app.LibraryKind
+import com.suhub.app.LibrarySort
+import com.suhub.app.Queue
+import com.suhub.app.Renames
+import com.suhub.app.Task
+import com.suhub.app.TaskStatus
+import com.suhub.app.Tokens
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
+    val context = LocalContext.current
+    val state by Queue.state.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<Task?>(null) }
+
+    val done = state.tasks.filter { it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
+    val all = Library.files(done)
+    val grouped = Library.group(all, query, sort)
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = Tokens.Space20.dp)
+    ) {
+        item {
+            Spacer(Modifier.height(Tokens.Space20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Library",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Box {
+                    TextButton(onClick = { sortMenu = true }) {
+                        Text(sort.label)
+                        Icon(
+                            imageVector = Icons.Filled.ArrowDropDown,
+                            contentDescription = "Sort",
+                            modifier = Modifier.size(Tokens.Icon20.dp)
+                        )
+                    }
+                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                        LibrarySort.values().forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                onClick = {
+                                    sort = option
+                                    sortMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            val videoCount = all.count { it.kind == LibraryKind.VIDEO }
+            val audioCount = all.count { it.kind == LibraryKind.AUDIO }
+            val parts = ArrayList<String>()
+            if (videoCount > 0) parts.add(videoCount.toString() + if (videoCount == 1) " video" else " videos")
+            if (audioCount > 0) parts.add(audioCount.toString() + " audio")
+            val line = if (all.isEmpty()) {
+                "0 files"
+            } else {
+                val total = all.size.toString() + if (all.size == 1) " file" else " files"
+                if (parts.isEmpty()) total else total + " · " + parts.joinToString(" · ")
+            }
+            Text(
+                text = line,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(Tokens.Space12.dp))
+        }
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Search library") },
+                singleLine = true,
+                shape = RoundedCornerShape(Tokens.Radius16.dp)
+            )
+            Spacer(Modifier.height(Tokens.Space16.dp))
+        }
+
+        if (all.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = Tokens.Space24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("No media yet", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(Tokens.Space8.dp))
+                    Text(
+                        text = "Downloaded videos and audio show up here",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else if (grouped.isEmpty()) {
+            item {
+                Text(
+                    text = "No matches",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = Tokens.Space16.dp)
+                )
+            }
+        } else {
+            grouped.forEach { (kind, files) ->
+                item(key = "header_" + kind.name) {
+                    Text(
+                        text = if (kind == LibraryKind.VIDEO) "Video" else "Audio",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(top = Tokens.Space4.dp, bottom = Tokens.Space8.dp)
+                    )
+                }
+                itemsIndexed(files, key = { _, file -> file.task.id }) { index, file ->
+                    LibraryRow(
+                        file = file,
+                        onPlay = {
+                            onPlay(
+                                files.map { it.toPlayerItem() },
+                                index
+                            )
+                        },
+                        onRename = { renameTarget = file.task }
+                    )
+                    Spacer(Modifier.height(Tokens.Space8.dp))
+                }
+            }
+        }
+        item { Spacer(Modifier.height(Tokens.Space24.dp)) }
+    }
+
+    renameTarget?.let { task ->
+        RenameDialog(task = task, onDismiss = { renameTarget = null })
+    }
+}
+
+fun LibraryFile.toPlayerItem(): PlayerItem =
+    PlayerItem(
+        uri = task.fileUri ?: "",
+        title = task.title.ifBlank { task.fileName },
+        fileName = task.fileName.ifBlank { task.title }
+    )
+
+fun Task.toPlayerItem(): PlayerItem =
+    PlayerItem(
+        uri = fileUri ?: "",
+        title = title.ifBlank { fileName },
+        fileName = fileName.ifBlank { title }
+    )
+
+@Composable
+private fun LibraryRow(file: LibraryFile, onPlay: () -> Unit, onRename: () -> Unit) {
+    val context = LocalContext.current
+    val task = file.task
+    var menu by remember { mutableStateOf(false) }
+    Card(
+        shape = RoundedCornerShape(Tokens.Radius20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = Tokens.Space16.dp, end = Tokens.Space4.dp, top = Tokens.Space12.dp, bottom = Tokens.Space12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = task.fileName.ifBlank { task.title },
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(Tokens.Space4.dp))
+                val bits = ArrayList<String>()
+                bits.add(Files.human(task.sizeBytes))
+                val stamp = if (task.finishedAt > 0L) task.finishedAt else task.createdAt
+                if (stamp > 0L) bits.add(formatDate(stamp))
+                Text(
+                    text = bits.joinToString(" · "),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "More",
+                        modifier = Modifier.size(Tokens.Icon24.dp)
+                    )
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Open with") },
+                        onClick = {
+                            menu = false
+                            Files.open(context, task)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share") },
+                        onClick = {
+                            menu = false
+                            Files.share(context, task)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Rename") },
+                        onClick = {
+                            menu = false
+                            onRename()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete") },
+                        onClick = {
+                            menu = false
+                            Files.deleteFile(context, task)
+                            Queue.remove(task.id)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameDialog(task: Task, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf(task.fileName.ifBlank { task.title }) }
+    var failed by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        text = it
+                        failed = false
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(Tokens.Radius16.dp)
+                )
+                if (failed) {
+                    Spacer(Modifier.height(Tokens.Space8.dp))
+                    Text(
+                        text = "Could not rename this file",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val result = Renames.rename(context, task, text)
+                if (result != null) {
+                    Queue.update(task.id) { it.copy(fileName = result) }
+                    onDismiss()
+                } else {
+                    failed = true
+                }
+            }) { Text("Rename") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+private fun formatDate(millis: Long): String = try {
+    SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(millis))
+} catch (_: Throwable) {
+    ""
+}

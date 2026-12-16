@@ -9,6 +9,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.delay
 
 /** Downloads a direct file (mp4, mp3, zip, pdf, apk or Content-Disposition response) over HTTP. */
 object DirectDownloader {
@@ -46,13 +47,19 @@ object DirectDownloader {
             opened.inputStream.use { input ->
                 outFile.outputStream().use { output ->
                     val buf = ByteArray(128 * 1024)
+                    val limitBytes = SpeedLimit.bytesPerSec(Prefs.speedLimitKbps(context))
                     while (true) {
                         if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) throw IOException("Cancelled")
+                        if (Prefs.wifiOnly(context) && !Net.isWifi(context)) throw IOException("WIFI_LOST")
                         val read = input.read(buf)
                         if (read <= 0) break
                         output.write(buf, 0, read)
                         downloaded += read
                         val now = System.currentTimeMillis()
+                        if (limitBytes > 0L) {
+                            val pause = SpeedLimit.pauseMs(downloaded, now - startedAt, limitBytes)
+                            if (pause > 0L) delay(pause)
+                        }
                         if (now - lastEmit >= 180L) {
                             lastEmit = now
                             val fraction = if (total > 0L) {
@@ -84,6 +91,7 @@ object DirectDownloader {
             val name = Files.safeName(MediaClassifier.fileName(disposition, finalUrl))
             val saved = Files.exportDirect(context, outFile, name)
             val title = name.substringBeforeLast('.', name).ifBlank { task.title.ifBlank { name } }
+            val finishedAt = System.currentTimeMillis()
             Queue.update(task.id) {
                 it.copy(
                     status = TaskStatus.DONE,
@@ -94,12 +102,20 @@ object DirectDownloader {
                     fileUri = saved.uri,
                     fileName = saved.name,
                     sizeBytes = saved.size,
-                    error = null
+                    error = null,
+                    finishedAt = finishedAt
                 )
             }
+            Queue.snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(context, it) }
             notify(title, 100, "")
         } catch (t: Throwable) {
             if (Queue.statusOf(task.id) != TaskStatus.CANCELLED) {
+                if (Prefs.wifiOnly(context) && !Net.isWifi(context)) {
+                    Queue.update(task.id) {
+                        it.copy(status = TaskStatus.QUEUED, progress = 0f, speed = "", eta = -1L, error = null)
+                    }
+                    return
+                }
                 val message = (t.message ?: "Download failed")
                     .lineSequence()
                     .firstOrNull()

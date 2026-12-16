@@ -8,11 +8,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,17 +36,26 @@ import androidx.compose.ui.unit.sp
 import com.suhub.app.DownloadService
 import com.suhub.app.Files
 import com.suhub.app.Format
+import com.suhub.app.Library
+import com.suhub.app.Net
+import com.suhub.app.Prefs
 import com.suhub.app.Queue
 import com.suhub.app.Task
 import com.suhub.app.TaskStatus
 import com.suhub.app.Tokens
 
 @Composable
-fun DownloadsScreen() {
+fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
     val context = LocalContext.current
     val state by Queue.state.collectAsState()
     val active = state.tasks.filter { it.status != TaskStatus.DONE }
     val done = state.tasks.filter { it.status == TaskStatus.DONE }
+    val playableDone = done.filter {
+        !it.fileUri.isNullOrBlank() && Library.kindOf(it.fileName.ifBlank { it.title }) != null
+    }
+    val waitingWifi = Prefs.wifiOnly(context) &&
+        !Net.isWifi(context) &&
+        state.tasks.any { it.status == TaskStatus.QUEUED }
 
     Column(
         modifier = Modifier
@@ -66,6 +81,15 @@ fun DownloadsScreen() {
         }
         Spacer(Modifier.height(Tokens.Space12.dp))
 
+        if (waitingWifi) {
+            Text(
+                text = "Waiting for Wi-Fi",
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(Tokens.Space8.dp))
+        }
+
         if (active.isEmpty() && done.isEmpty()) {
             Text("Nothing here yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -80,7 +104,13 @@ fun DownloadsScreen() {
             Text("Completed", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(Tokens.Space8.dp))
             done.forEach { task ->
-                DoneRow(task)
+                val index = playableDone.indexOfFirst { it.id == task.id }
+                val playAction: (() -> Unit)? = if (index >= 0) {
+                    { onPlay(playableDone.map { it.toPlayerItem() }, index) }
+                } else {
+                    null
+                }
+                DoneRow(task = task, onPlay = playAction)
                 Spacer(Modifier.height(Tokens.Space12.dp))
             }
         }
@@ -137,9 +167,27 @@ private fun ActiveRow(task: Task) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 when (task.status) {
-                    TaskStatus.QUEUED, TaskStatus.RUNNING -> TextButton(onClick = {
-                        DownloadService.cancel(context, task.id)
-                    }) { Text("Cancel") }
+                    TaskStatus.QUEUED, TaskStatus.RUNNING -> {
+                        if (task.status == TaskStatus.QUEUED) {
+                            IconButton(onClick = { Queue.moveUp(task.id) }) {
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowUp,
+                                    contentDescription = "Move up",
+                                    modifier = Modifier.size(Tokens.Icon24.dp)
+                                )
+                            }
+                            IconButton(onClick = { Queue.moveDown(task.id) }) {
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Move down",
+                                    modifier = Modifier.size(Tokens.Icon24.dp)
+                                )
+                            }
+                        }
+                        TextButton(onClick = {
+                            DownloadService.cancel(context, task.id)
+                        }) { Text("Cancel") }
+                    }
                     TaskStatus.FAILED, TaskStatus.CANCELLED -> {
                         if (task.fallbackUrl != null) {
                             TextButton(onClick = {
@@ -175,7 +223,7 @@ private fun ActiveRow(task: Task) {
 }
 
 @Composable
-private fun DoneRow(task: Task) {
+private fun DoneRow(task: Task, onPlay: (() -> Unit)?) {
     val context = LocalContext.current
     Card(
         shape = RoundedCornerShape(Tokens.Radius20.dp),
@@ -202,6 +250,9 @@ private fun DoneRow(task: Task) {
                 horizontalArrangement = Arrangement.End,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                if (onPlay != null) {
+                    TextButton(onClick = onPlay) { Text("Play") }
+                }
                 TextButton(onClick = { Files.open(context, task) }) { Text("Open") }
                 TextButton(onClick = { Files.share(context, task) }) { Text("Share") }
                 TextButton(onClick = {

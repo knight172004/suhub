@@ -33,54 +33,71 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.Prefs
+import com.suhub.app.R
 import com.suhub.app.Tokens
 
 private data class TabItem(val label: String, val icon: ImageVector)
 
-private val Tabs = listOf(
-    TabItem("Home", Icons.Filled.Home),
-    TabItem("Downloads", Icons.Filled.List),
-    TabItem("Browser", Icons.Filled.Search),
-    TabItem("Tools", Icons.Filled.Build)
-)
+private data class PlayRequest(val items: List<PlayerItem>, val index: Int)
 
 @Composable
 fun SuhubRoot() {
     val context = LocalContext.current
     var light by remember { mutableStateOf(Prefs.lightTheme(context)) }
     var tabIndex by rememberSaveable { mutableStateOf(0) }
+    var play by remember { mutableStateOf<PlayRequest?>(null) }
+    val libraryIcon = ImageVector.vectorResource(R.drawable.ic_library_24)
+    val tabs = listOf(
+        TabItem("Home", Icons.Filled.Home),
+        TabItem("Downloads", Icons.Filled.List),
+        TabItem("Browser", Icons.Filled.Search),
+        TabItem("Library", libraryIcon),
+        TabItem("Tools", Icons.Filled.Build)
+    )
 
     SuhubTheme(light = light) {
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                SuhubBottomBar(selected = tabIndex, onSelect = { tabIndex = it })
-            }
-        ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                when (tabIndex) {
-                    0 -> HomeScreen()
-                    1 -> DownloadsScreen()
-                    2 -> BrowserScreen()
-                    else -> ToolsScreen(
-                        light = light,
-                        onLightChange = {
-                            light = it
-                            Prefs.setLightTheme(context, it)
-                        }
-                    )
+        Box(Modifier.fillMaxSize()) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                bottomBar = {
+                    SuhubBottomBar(tabs = tabs, selected = tabIndex, onSelect = { tabIndex = it })
                 }
+            ) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    when (tabIndex) {
+                        0 -> HomeScreen()
+                        1 -> DownloadsScreen { items, index -> play = PlayRequest(items, index) }
+                        2 -> BrowserScreen()
+                        3 -> LibraryScreen { items, index -> play = PlayRequest(items, index) }
+                        else -> ToolsScreen(
+                            light = light,
+                            onLightChange = {
+                                light = it
+                                Prefs.setLightTheme(context, it)
+                            }
+                        )
+                    }
+                }
+            }
+            val current = play
+            if (current != null) {
+                PlayerScreen(
+                    items = current.items,
+                    startIndex = current.index,
+                    onClose = { play = null }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SuhubBottomBar(selected: Int, onSelect: (Int) -> Unit) {
+private fun SuhubBottomBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Row(
             modifier = Modifier
@@ -89,7 +106,7 @@ private fun SuhubBottomBar(selected: Int, onSelect: (Int) -> Unit) {
                 .height(Tokens.NavBar.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Tabs.forEachIndexed { index, tab ->
+            tabs.forEachIndexed { index, tab ->
                 val active = index == selected
                 Column(
                     modifier = Modifier
@@ -108,7 +125,7 @@ private fun SuhubBottomBar(selected: Int, onSelect: (Int) -> Unit) {
                     Spacer(Modifier.height(Tokens.Space4.dp))
                     Text(
                         text = tab.label,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
                     )
