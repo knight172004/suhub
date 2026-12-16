@@ -71,7 +71,8 @@ class TemplatesTest {
     fun validationAndIndexLabels() {
         assertTrue(Templates.isValid("{title}.{ext}"))
         assertTrue(Templates.isValid("{title}"))
-        assertFalse(Templates.isValid("{channel}.{ext}"))
+        assertTrue(Templates.isValid("{channel}.{ext}"))
+        assertFalse(Templates.isValid("{channel}"))
         assertEquals("01", Templates.indexLabel(1))
         assertEquals("09", Templates.indexLabel(9))
         assertEquals("10", Templates.indexLabel(10))
