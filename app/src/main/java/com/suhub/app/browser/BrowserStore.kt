@@ -1,6 +1,7 @@
 package com.suhub.app.browser
 
 import android.content.Context
+import com.suhub.app.Vault
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -24,7 +25,8 @@ object BrowserStore {
 
     private fun load(context: Context): JSONObject = try {
         val f = file(context)
-        if (f.isFile) JSONObject(f.readText()) else JSONObject()
+        val raw = if (f.isFile) Vault.readText(f) else null
+        if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
     } catch (_: Throwable) {
         JSONObject()
     }
@@ -33,9 +35,9 @@ object BrowserStore {
         try {
             val f = file(context)
             val tmp = File(f.parentFile, FILE + ".tmp")
-            tmp.writeText(root.toString())
+            Vault.writeText(tmp, root.toString())
             if (!tmp.renameTo(f)) {
-                f.writeText(root.toString())
+                Vault.writeText(f, root.toString())
                 tmp.delete()
             }
         } catch (_: Throwable) {

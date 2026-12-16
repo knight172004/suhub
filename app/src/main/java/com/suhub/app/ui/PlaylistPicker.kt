@@ -93,6 +93,14 @@ fun PlaylistPicker(
                     label = { Text("Audio") }
                 )
             }
+            if (info.entries.isEmpty()) {
+                EmptyState(
+                    text = "No items in this playlist",
+                    actionLabel = "Close",
+                    onAction = onCancel,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             LazyColumn(modifier = Modifier.weight(1f)) {
                 items(info.entries, key = { it.index }) { entry ->
                     val checked = entry.index in chosen

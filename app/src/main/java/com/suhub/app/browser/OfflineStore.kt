@@ -1,6 +1,7 @@
 package com.suhub.app.browser
 
 import android.content.Context
+import com.suhub.app.Vault
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -31,7 +32,8 @@ object OfflineStore {
 
     private fun load(context: Context): JSONObject = try {
         val f = indexFile(context)
-        if (f.isFile) JSONObject(f.readText()) else JSONObject()
+        val raw = if (f.isFile) Vault.readText(f) else null
+        if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
     } catch (_: Throwable) {
         JSONObject()
     }
@@ -74,9 +76,9 @@ object OfflineStore {
             root.put("pages", arr)
             val f = indexFile(context)
             val tmp = File(f.parentFile, INDEX + ".tmp")
-            tmp.writeText(root.toString())
+            Vault.writeText(tmp, root.toString())
             if (!tmp.renameTo(f)) {
-                f.writeText(root.toString())
+                Vault.writeText(f, root.toString())
                 tmp.delete()
             }
         } catch (_: Throwable) {
@@ -87,7 +89,7 @@ object OfflineStore {
     fun save(context: Context, title: String, url: String, html: String): OfflinePage {
         val id = System.currentTimeMillis().toString()
         val file = htmlFile(context, id)
-        file.writeText(html)
+        Vault.writeText(file, html)
         val page = OfflinePage(
             id = id,
             title = title.trim().ifBlank { BrowserUrl.displayUrl(url) }.ifBlank { "Saved page" },
@@ -107,7 +109,7 @@ object OfflineStore {
     fun html(context: Context, id: String): String? {
         return try {
             val f = htmlFile(context, id)
-            if (f.isFile) f.readText() else null
+            if (f.isFile) Vault.readText(f) else null
         } catch (_: Throwable) {
             null
         }
@@ -118,5 +120,20 @@ object OfflineStore {
         try { htmlFile(context, id).delete() } catch (_: Throwable) {}
         val pages = list(context).filterNot { it.id == id }
         writeIndex(context, pages)
+    }
+
+    /** Removes every saved offline page and its index; returns how many pages were dropped. */
+    @Synchronized
+    fun clearAll(context: Context): Int {
+        val pages = list(context)
+        try {
+            dir(context).listFiles()?.forEach { f -> try { f.delete() } catch (_: Throwable) {} }
+        } catch (_: Throwable) {
+        }
+        try {
+            indexFile(context).delete()
+        } catch (_: Throwable) {
+        }
+        return pages.size
     }
 }

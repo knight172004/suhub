@@ -65,7 +65,7 @@ object HistoryStore {
     fun add(context: Context, task: Task) {
         try {
             val file = File(context.applicationContext.filesDir, FILE)
-            val current = if (file.isFile) decode(file.readText()) else emptyList()
+            val current = if (file.isFile) decode(Vault.readText(file)) else emptyList()
             val entry = Entry(
                 id = task.id,
                 url = task.url,
@@ -75,7 +75,7 @@ object HistoryStore {
                 time = if (task.finishedAt > 0L) task.finishedAt else System.currentTimeMillis()
             )
             val next = (current.filterNot { it.id == entry.id } + entry).takeLast(MAX)
-            file.writeText(encode(next))
+            Vault.writeText(file, encode(next))
         } catch (_: Throwable) {
         }
     }
@@ -84,7 +84,7 @@ object HistoryStore {
     fun list(context: Context): List<Entry> {
         return try {
             val file = File(context.applicationContext.filesDir, FILE)
-            if (file.isFile) decode(file.readText()) else emptyList()
+            if (file.isFile) decode(Vault.readText(file)) else emptyList()
         } catch (_: Throwable) {
             emptyList()
         }
@@ -99,9 +99,9 @@ object HistoryStore {
         try {
             val file = File(context.applicationContext.filesDir, FILE)
             if (!file.isFile) return
-            val current = decode(file.readText())
+            val current = decode(Vault.readText(file))
             val kept = pruned(current, now)
-            if (kept.size != current.size) file.writeText(encode(kept))
+            if (kept.size != current.size) Vault.writeText(file, encode(kept))
         } catch (_: Throwable) {
         }
     }

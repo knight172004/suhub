@@ -9,7 +9,7 @@ object QueueStore {
     fun load(context: Context): QueueState {
         val file = File(context.applicationContext.filesDir, FILE)
         return try {
-            if (file.isFile) QueueCodec.decode(file.readText()) else QueueState()
+            if (file.isFile) QueueCodec.decode(Vault.readText(file)) else QueueState()
         } catch (_: Throwable) {
             QueueState()
         }
@@ -19,9 +19,9 @@ object QueueStore {
         try {
             val file = File(context.applicationContext.filesDir, FILE)
             val tmp = File(file.parentFile, FILE + ".tmp")
-            tmp.writeText(QueueCodec.encode(state))
+            Vault.writeText(tmp, QueueCodec.encode(state))
             if (!tmp.renameTo(file)) {
-                file.writeText(QueueCodec.encode(state))
+                Vault.writeText(file, QueueCodec.encode(state))
                 tmp.delete()
             }
         } catch (_: Throwable) {

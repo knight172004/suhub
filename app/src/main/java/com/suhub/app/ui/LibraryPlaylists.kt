@@ -110,9 +110,10 @@ fun PlaylistsScreen(
             val remaining = open.itemIds.mapNotNull { id -> byId[id] }
             if (remaining.isEmpty()) {
                 item {
-                    Text(
+                    EmptyState(
                         text = "This playlist is empty",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        actionLabel = "Back",
+                        onAction = { openId = null }
                     )
                 }
             } else {
@@ -173,9 +174,10 @@ fun PlaylistsScreen(
             }
             if (playlists.isEmpty()) {
                 item {
-                    Text(
+                    EmptyState(
                         text = "No playlists yet. Select items in the Library to create one.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        actionLabel = "Back",
+                        onAction = onBack
                     )
                 }
             } else {

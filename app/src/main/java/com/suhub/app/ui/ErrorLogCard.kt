@@ -38,7 +38,7 @@ fun ErrorLogCard() {
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableStateOf(0) }
-    var lines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var lines by remember { mutableStateOf<List<String>?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(refresh) {
@@ -46,23 +46,22 @@ fun ErrorLogCard() {
         lines = withContext(Dispatchers.IO) { ErrorLog.read(app) }
     }
 
+    val current = lines
     SectionCard("Error log") {
-        if (lines.isEmpty()) {
-            Text(
-                text = "No errors recorded",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp
-            )
+        if (current == null) {
+            SkeletonList(rows = 2)
+        } else if (current.isEmpty()) {
+            EmptyState("No errors recorded")
         } else {
             Text(
-                text = lines.size.toString() + " entries, newest last",
+                text = current.size.toString() + " entries, newest last",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp
             )
             Spacer(Modifier.height(Tokens.Space8.dp))
             SelectionContainer {
                 Text(
-                    text = lines.takeLast(12).joinToString("\n"),
+                    text = current.takeLast(12).joinToString("\n"),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 18,

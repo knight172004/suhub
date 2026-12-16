@@ -71,7 +71,7 @@ fun OfflineOverlay(controller: BrowserController, onClose: () -> Unit) {
                 }
                 Spacer(Modifier.height(Tokens.Space12.dp))
                 if (pages.isEmpty()) {
-                    Text("No pages saved yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    EmptyState("No pages saved yet", actionLabel = "Close", onAction = onClose)
                 } else {
                     LazyColumn(Modifier.weight(1f)) {
                         items(pages) { page ->

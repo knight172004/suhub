@@ -37,6 +37,7 @@ import com.suhub.app.Tokens
 fun SettingsCard(light: Boolean, onLightChange: (Boolean) -> Unit) {
     val context = LocalContext.current
     var embed by remember { mutableStateOf(Prefs.subtitleEmbed(context)) }
+    var reduceMotion by remember { mutableStateOf(Prefs.reduceMotion(context)) }
     var subLangs by remember { mutableStateOf(Prefs.subtitleLangs(context)) }
     var subMenu by remember { mutableStateOf(false) }
     val offered by SubtitleChoices.languages.collectAsState()
@@ -49,6 +50,24 @@ fun SettingsCard(light: Boolean, onLightChange: (Boolean) -> Unit) {
             Text("Light theme", modifier = Modifier.weight(1f))
             Switch(checked = light, onCheckedChange = onLightChange)
         }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().height(Tokens.Row.dp)
+        ) {
+            Text("Reduce motion", modifier = Modifier.weight(1f))
+            Switch(
+                checked = reduceMotion,
+                onCheckedChange = {
+                    reduceMotion = it
+                    Prefs.setReduceMotion(context, it)
+                }
+            )
+        }
+        Text(
+            text = "Turns off the app's animations. Off follows the phone's animation setting.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp
+        )
         SearchEnginePicker()
         Row(
             verticalAlignment = Alignment.CenterVertically,

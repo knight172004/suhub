@@ -35,7 +35,7 @@ import java.util.Locale
 fun HistoryCard() {
     val context = LocalContext.current
     val state by Queue.state.collectAsState()
-    var entries by remember { mutableStateOf<List<HistoryStore.Entry>>(emptyList()) }
+    var entries by remember { mutableStateOf<List<HistoryStore.Entry>?>(null) }
 
     val doneCount = state.tasks.count { it.status == TaskStatus.DONE }
     LaunchedEffect(doneCount) {
@@ -43,11 +43,14 @@ fun HistoryCard() {
         entries = withContext(Dispatchers.IO) { HistoryStore.list(app) }
     }
 
+    val list = entries
     SectionCard("Download history") {
-        if (entries.isEmpty()) {
-            Text("No completed downloads yet", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        if (list == null) {
+            SkeletonList(rows = 3)
+        } else if (list.isEmpty()) {
+            EmptyState("No completed downloads yet")
         } else {
-            entries.takeLast(20).reversed().forEach { entry ->
+            list.takeLast(20).reversed().forEach { entry ->
                 Column(Modifier.fillMaxWidth().padding(vertical = Tokens.Space4.dp)) {
                     Text(
                         text = entry.fileName.ifBlank { entry.title.ifBlank { entry.url } },
@@ -67,10 +70,10 @@ fun HistoryCard() {
                     }
                 }
             }
-            if (entries.size > 20) {
+            if (list.size > 20) {
                 Spacer(Modifier.height(Tokens.Space4.dp))
                 Text(
-                    text = "Showing last 20 of " + entries.size,
+                    text = "Showing last 20 of " + list.size,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )

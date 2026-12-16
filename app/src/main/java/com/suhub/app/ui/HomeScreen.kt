@@ -1,9 +1,17 @@
 package com.suhub.app.ui
 
+import android.content.Context
 import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,24 +25,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +58,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,12 +69,14 @@ import com.suhub.app.Duplicates
 import com.suhub.app.Engine
 import com.suhub.app.EngineState
 import com.suhub.app.Files
-import com.suhub.app.FormatOption
-import com.suhub.app.FormatKind
 import com.suhub.app.Format
+import com.suhub.app.FormatKind
+import com.suhub.app.FormatOption
+import com.suhub.app.Haptics
 import com.suhub.app.LinkProbeResult
 import com.suhub.app.MediaFormats
 import com.suhub.app.Mode
+import com.suhub.app.Motion
 import com.suhub.app.Prefs
 import com.suhub.app.Preview
 import com.suhub.app.PreviewReader
@@ -72,14 +89,25 @@ import com.suhub.app.Urls
 import com.suhub.app.browser.SniffStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
 @Composable
-fun HomeScreen() {
+fun HomeScreen(
+    onOpenBrowser: () -> Unit = {},
+    onOpenBrowserUrl: (String) -> Unit = {},
+    onOpenTool: (String) -> Unit = {},
+    onPlayFile: (Task) -> Unit = {}
+) {
     val context = LocalContext.current
     val app = context.applicationContext
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val systemClipboard = remember(context) {
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    }
     var link by rememberSaveable { mutableStateOf("") }
     var mode by remember { mutableStateOf(Mode.VIDEO) }
     var preview by remember { mutableStateOf<Preview?>(null) }
@@ -93,13 +121,47 @@ fun HomeScreen() {
     var sheetOpen by remember { mutableStateOf(false) }
     var audioContainer by remember { mutableStateOf(Prefs.audioContainer(context)) }
     var subLangs by remember { mutableStateOf(Prefs.subtitleLangs(context)) }
+    var retry by remember { mutableStateOf(0) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
+    var clipUrl by remember { mutableStateOf("") }
+    var folderNote by remember { mutableStateOf<String?>(null) }
     val engineState by Engine.state.collectAsState()
     val ffmpegReady by Engine.ffmpegReady.collectAsState()
+    val motion = Motion.enabled(context)
+
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { Files.setDownloadTree(app, uri) }
+                folderNote = if (ok) "Download folder set" else "Could not use that folder"
+            }
+        }
+    }
+
+    DisposableEffect(systemClipboard) {
+        val listener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+            clipUrl = clipboardLink(systemClipboard, context)
+        }
+        try {
+            systemClipboard.addPrimaryClipChangedListener(listener)
+        } catch (_: Throwable) {
+        }
+        clipUrl = clipboardLink(systemClipboard, context)
+        onDispose {
+            try {
+                systemClipboard.removePrimaryClipChangedListener(listener)
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     val clean = link.trim()
     val valid = Urls.isUrl(clean)
 
-    LaunchedEffect(clean, engineState) {
+    LaunchedEffect(clean, engineState, retry) {
         preview = null
         playlist = null
         error = null
@@ -134,6 +196,58 @@ fun HomeScreen() {
         }
     }
 
+    if (searchOpen) {
+        GlobalSearchOverlay(
+            onClose = { searchOpen = false },
+            onOpenUrl = { url ->
+                searchOpen = false
+                onOpenBrowserUrl(url)
+            },
+            onPlayFile = { task ->
+                searchOpen = false
+                onPlayFile(task)
+            },
+            onOpenTool = { id ->
+                searchOpen = false
+                onOpenTool(id)
+            }
+        )
+        return
+    }
+
+    if (scanning) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = Tokens.Space20.dp)
+            ) {
+                Spacer(Modifier.height(Tokens.Space16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Scan QR",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { scanning = false }) { Text("Close") }
+                }
+                Spacer(Modifier.height(Tokens.Space12.dp))
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    QrScanPanel(onScanned = { value ->
+                        val found = Urls.first(value) ?: value.trim()
+                        if (found.isNotBlank()) {
+                            link = found
+                            Haptics.confirm(view)
+                            scanning = false
+                        }
+                    })
+                }
+            }
+        }
+        return
+    }
+
     val currentPlaylist = playlist
     if (currentPlaylist != null) {
         PlaylistPicker(
@@ -161,6 +275,7 @@ fun HomeScreen() {
                 queuedCount = 0
                 duplicateNote = "Already in downloads"
             } else {
+                Haptics.confirm(view)
                 Queue.addAll(fresh)
                 DownloadService.start(app)
                 justQueued = true
@@ -198,169 +313,273 @@ fun HomeScreen() {
         return
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = Tokens.Space20.dp)
-    ) {
-        Spacer(Modifier.height(Tokens.Space20.dp))
-        Text(
-            text = "SUHUB",
-            fontSize = 34.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.sp,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(Modifier.height(Tokens.Space16.dp))
-        OutlinedTextField(
-            value = link,
-            onValueChange = { link = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Paste a link") },
-            singleLine = true,
-            shape = RoundedCornerShape(Tokens.Radius16.dp),
-            trailingIcon = {
-                if (link.isNotEmpty()) {
-                    IconButton(onClick = { link = "" }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear")
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Tokens.Space20.dp)
+        ) {
+            Spacer(Modifier.height(Tokens.Space20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "SUHUB",
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = {
+                    Haptics.tap(view)
+                    searchOpen = true
+                }) {
+                    Icon(Icons.Filled.Search, contentDescription = "Search")
+                }
+            }
+            Spacer(Modifier.height(Tokens.Space16.dp))
+            OutlinedTextField(
+                value = link,
+                onValueChange = { link = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Paste a link") },
+                singleLine = true,
+                shape = RoundedCornerShape(Tokens.Radius16.dp),
+                trailingIcon = {
+                    if (link.isNotEmpty()) {
+                        IconButton(onClick = { link = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear")
+                        }
+                    }
+                }
+            )
+            Spacer(Modifier.height(Tokens.Space12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        Haptics.tap(view)
+                        val pasted = clipboard.getText()?.text
+                        if (!pasted.isNullOrBlank()) {
+                            link = Urls.first(pasted) ?: pasted.trim()
+                        }
+                    },
+                    modifier = Modifier.weight(1f).height(Tokens.Button.dp),
+                    contentPadding = PaddingValues(horizontal = Tokens.Space4.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(Tokens.Radius12.dp)
+                ) { Text("Paste", fontSize = 12.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = {
+                        Haptics.tap(view)
+                        scanning = true
+                    },
+                    modifier = Modifier.weight(1f).height(Tokens.Button.dp),
+                    contentPadding = PaddingValues(horizontal = Tokens.Space4.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(Tokens.Radius12.dp)
+                ) { Text("Scan QR", fontSize = 12.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = {
+                        Haptics.tap(view)
+                        onOpenBrowser()
+                    },
+                    modifier = Modifier.weight(1f).height(Tokens.Button.dp),
+                    contentPadding = PaddingValues(horizontal = Tokens.Space4.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(Tokens.Radius12.dp)
+                ) { Text("Browser", fontSize = 12.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = {
+                        Haptics.tap(view)
+                        folderPicker.launch(null)
+                    },
+                    modifier = Modifier.weight(1f).height(Tokens.Button.dp),
+                    contentPadding = PaddingValues(horizontal = Tokens.Space4.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(Tokens.Radius12.dp)
+                ) { Text("Folder", fontSize = 12.sp, maxLines = 1) }
+            }
+            folderNote?.let { note ->
+                Spacer(Modifier.height(Tokens.Space4.dp))
+                Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(Tokens.Space12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(
+                    selected = mode == Mode.VIDEO,
+                    onClick = { mode = Mode.VIDEO },
+                    label = { Text("Video") }
+                )
+                Spacer(Modifier.width(Tokens.Space8.dp))
+                FilterChip(
+                    selected = mode == Mode.AUDIO,
+                    onClick = { mode = Mode.AUDIO },
+                    label = { Text("Audio") }
+                )
+            }
+            if (mode == Mode.AUDIO) {
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AUDIO_CONTAINERS.forEach { container ->
+                        FilterChip(
+                            selected = audioContainer == container,
+                            onClick = {
+                                audioContainer = container
+                                Prefs.setAudioContainer(context, container)
+                            },
+                            label = { Text(container) },
+                            modifier = Modifier.padding(end = Tokens.Space8.dp)
+                        )
                     }
                 }
             }
-        )
-        Spacer(Modifier.height(Tokens.Space12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(
+            Spacer(Modifier.height(Tokens.Space16.dp))
+            Button(
                 onClick = {
-                    val pasted = clipboard.getText()?.text
-                    if (!pasted.isNullOrBlank()) {
-                        link = Urls.first(pasted) ?: pasted.trim()
+                    if (mode == Mode.AUDIO && !ffmpegReady) {
+                        error = "Audio conversion needs ffmpeg, which is not available"
+                    } else {
+                        Haptics.confirm(view)
+                        error = null
+                        val sniffed = SniffStore.bestFallback(clean)
+                        val picked = activeFormat
+                        // Only a single combined file comes out byte for byte as the source served it;
+                        // merging, converting or embedding subtitles rewrites the file, so no check there.
+                        val plainSingle = mode == Mode.VIDEO && picked != null && picked.hasVideo && picked.hasAudio &&
+                            !(subLangs.isNotEmpty() && Prefs.subtitleEmbed(context))
+                        val sourceHash = if (plainSingle) {
+                            Checksum.formatHash(picked?.sha256, picked?.md5)?.let { Checksum.encode(it) } ?: ""
+                        } else {
+                            ""
+                        }
+                        val task = Task(
+                            id = UUID.randomUUID().toString(),
+                            url = clean,
+                            mode = mode,
+                            formatId = activeFormat?.selector,
+                            title = preview?.title ?: "",
+                            sizeBytes = if (mode == Mode.VIDEO) (activeFormat?.sizeBytes ?: preview?.sizeBytes ?: 0L) else 0L,
+                            referer = if (sniffed != null) clean else "",
+                            fallbackUrl = sniffed?.url,
+                            audioContainer = audioContainer,
+                            quality = activeFormat?.qualityLabel ?: "",
+                            sourceHash = sourceHash
+                        )
+                        val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
+                        if (dupe != null) {
+                            justQueued = false
+                            queuedCount = 0
+                            duplicateNote = Duplicates.message(dupe)
+                        } else {
+                            Queue.add(task)
+                            DownloadService.start(app)
+                            justQueued = true
+                            queuedCount = 1
+                            duplicateNote = null
+                        }
                     }
                 },
-                modifier = Modifier.height(Tokens.Button.dp),
+                enabled = valid,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Tokens.Button.dp),
                 shape = RoundedCornerShape(Tokens.Radius16.dp)
-            ) { Text("Paste") }
-            Spacer(Modifier.width(Tokens.Space8.dp))
-            FilterChip(
-                selected = mode == Mode.VIDEO,
-                onClick = { mode = Mode.VIDEO },
-                label = { Text("Video") }
-            )
-            Spacer(Modifier.width(Tokens.Space8.dp))
-            FilterChip(
-                selected = mode == Mode.AUDIO,
-                onClick = { mode = Mode.AUDIO },
-                label = { Text("Audio") }
-            )
-        }
-        if (mode == Mode.AUDIO) {
-            Spacer(Modifier.height(Tokens.Space8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AUDIO_CONTAINERS.forEach { container ->
-                    FilterChip(
-                        selected = audioContainer == container,
-                        onClick = {
-                            audioContainer = container
-                            Prefs.setAudioContainer(context, container)
-                        },
-                        label = { Text(container) },
-                        modifier = Modifier.padding(end = Tokens.Space8.dp)
-                    )
+            ) { Text("Download") }
+
+            if (justQueued) {
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                val message = if (queuedCount > 1) "Added $queuedCount items" else "Added to downloads"
+                Text(message, color = MaterialTheme.colorScheme.primary)
+            }
+
+            duplicateNote?.let { message ->
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            if (loading) {
+                Spacer(Modifier.height(Tokens.Space16.dp))
+                PreviewSkeleton()
+            }
+
+            error?.let { message ->
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                ErrorState(text = message, actionLabel = "Retry", onAction = {
+                    Haptics.tap(view)
+                    retry += 1
+                })
+            }
+
+            preview?.let { p ->
+                Spacer(Modifier.height(Tokens.Space16.dp))
+                PreviewCard(p)
+                Spacer(Modifier.height(Tokens.Space12.dp))
+                OutlinedButton(
+                    onClick = { sheetOpen = true },
+                    modifier = Modifier.height(Tokens.Button.dp),
+                    shape = RoundedCornerShape(Tokens.Radius16.dp)
+                ) {
+                    val label = activeFormat?.label ?: "Best quality"
+                    Text("Format: $label")
                 }
             }
+            Spacer(Modifier.height(Tokens.Space24.dp))
         }
-        Spacer(Modifier.height(Tokens.Space16.dp))
-        Button(
-            onClick = {
-                if (mode == Mode.AUDIO && !ffmpegReady) {
-                    error = "Audio conversion needs ffmpeg, which is not available"
+
+        val showFab = clipUrl.isNotBlank() && clipUrl != clean
+        val fabAction: () -> Unit = {
+            Haptics.confirm(view)
+            val target = clipUrl
+            if (target.isNotBlank()) {
+                val sniffed = SniffStore.bestFallback(target)
+                val task = Task(
+                    id = UUID.randomUUID().toString(),
+                    url = target,
+                    mode = mode,
+                    audioContainer = audioContainer,
+                    referer = if (sniffed != null) target else "",
+                    fallbackUrl = sniffed?.url
+                )
+                val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
+                if (dupe != null) {
+                    justQueued = false
+                    queuedCount = 0
+                    duplicateNote = Duplicates.message(dupe)
                 } else {
+                    Queue.add(task)
+                    DownloadService.start(app)
+                    justQueued = true
+                    queuedCount = 1
+                    duplicateNote = null
                     error = null
-                    val sniffed = SniffStore.bestFallback(clean)
-                    val picked = activeFormat
-                    // Only a single combined file comes out byte for byte as the source served it;
-                    // merging, converting or embedding subtitles rewrites the file, so no check there.
-                    val plainSingle = mode == Mode.VIDEO && picked != null && picked.hasVideo && picked.hasAudio &&
-                        !(subLangs.isNotEmpty() && Prefs.subtitleEmbed(context))
-                    val sourceHash = if (plainSingle) {
-                        Checksum.formatHash(picked?.sha256, picked?.md5)?.let { Checksum.encode(it) } ?: ""
-                    } else {
-                        ""
-                    }
-                    val task = Task(
-                        id = UUID.randomUUID().toString(),
-                        url = clean,
-                        mode = mode,
-                        formatId = activeFormat?.selector,
-                        title = preview?.title ?: "",
-                        sizeBytes = if (mode == Mode.VIDEO) (activeFormat?.sizeBytes ?: preview?.sizeBytes ?: 0L) else 0L,
-                        referer = if (sniffed != null) clean else "",
-                        fallbackUrl = sniffed?.url,
-                        audioContainer = audioContainer,
-                        quality = activeFormat?.qualityLabel ?: "",
-                        sourceHash = sourceHash
-                    )
-                    val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
-                    if (dupe != null) {
-                        justQueued = false
-                        queuedCount = 0
-                        duplicateNote = Duplicates.message(dupe)
-                    } else {
-                        Queue.add(task)
-                        DownloadService.start(app)
-                        justQueued = true
-                        queuedCount = 1
-                        duplicateNote = null
-                    }
                 }
-            },
-            enabled = valid,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(Tokens.Button.dp),
-            shape = RoundedCornerShape(Tokens.Radius16.dp)
-        ) { Text("Download") }
-
-        if (justQueued) {
-            Spacer(Modifier.height(Tokens.Space8.dp))
-            val message = if (queuedCount > 1) "Added $queuedCount items" else "Added to downloads"
-            Text(message, color = MaterialTheme.colorScheme.primary)
-        }
-
-        duplicateNote?.let { message ->
-            Spacer(Modifier.height(Tokens.Space8.dp))
-            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-
-        if (loading) {
-            Spacer(Modifier.height(Tokens.Space16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(Tokens.Icon20.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(Tokens.Space8.dp))
-                Text("Reading link...", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-
-        error?.let { message ->
-            Spacer(Modifier.height(Tokens.Space16.dp))
-            Text(message, color = MaterialTheme.colorScheme.error)
-        }
-
-        preview?.let { p ->
-            Spacer(Modifier.height(Tokens.Space16.dp))
-            PreviewCard(p)
-            Spacer(Modifier.height(Tokens.Space12.dp))
-            OutlinedButton(
-                onClick = { sheetOpen = true },
-                modifier = Modifier.height(Tokens.Button.dp),
-                shape = RoundedCornerShape(Tokens.Radius16.dp)
+        if (motion) {
+            AnimatedVisibility(
+                visible = showFab,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomEnd)
             ) {
-                val label = activeFormat?.label ?: "Best quality"
-                Text("Format: $label")
+                Box(Modifier.padding(Tokens.Space20.dp)) {
+                    ClipboardDownloadFab(onClick = fabAction)
+                }
+            }
+        } else if (showFab) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(Tokens.Space20.dp)) {
+                ClipboardDownloadFab(onClick = fabAction)
             }
         }
-        Spacer(Modifier.height(Tokens.Space24.dp))
     }
+}
+
+@Composable
+private fun ClipboardDownloadFab(onClick: () -> Unit) {
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        icon = { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null) },
+        text = { Text("Download link") }
+    )
 }
 
 @Composable
@@ -413,5 +632,24 @@ private fun PreviewCard(preview: Preview) {
                 )
             }
         }
+    }
+}
+
+private fun clipboardLink(cm: android.content.ClipboardManager, context: Context): String {
+    return try {
+        val clip = cm.primaryClip ?: return ""
+        if (clip.itemCount == 0) return ""
+        val parts = ArrayList<String>()
+        for (i in 0 until clip.itemCount) {
+            val text = try {
+                clip.getItemAt(i).coerceToText(context)?.toString().orEmpty()
+            } catch (_: Throwable) {
+                ""
+            }
+            if (text.isNotBlank()) parts.add(text)
+        }
+        Urls.first(parts.joinToString(" ")).orEmpty()
+    } catch (_: Throwable) {
+        ""
     }
 }

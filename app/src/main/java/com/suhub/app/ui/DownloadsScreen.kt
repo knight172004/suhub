@@ -25,15 +25,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +45,7 @@ import com.suhub.app.Checksum
 import com.suhub.app.DownloadService
 import com.suhub.app.Files
 import com.suhub.app.Format
+import com.suhub.app.Haptics
 import com.suhub.app.Library
 import com.suhub.app.Net
 import com.suhub.app.NotifPermission
@@ -51,15 +55,25 @@ import com.suhub.app.ScheduleTime
 import com.suhub.app.Task
 import com.suhub.app.TaskStatus
 import com.suhub.app.Tokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Calendar
 
 @Composable
-fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
+fun DownloadsScreen(
+    onPlay: (List<PlayerItem>, Int) -> Unit,
+    onOpenBrowser: () -> Unit = {}
+) {
     val context = LocalContext.current
+    val app = context.applicationContext
+    val view = LocalView.current
     val state by Queue.state.collectAsState()
     val active = state.tasks.filter { it.status != TaskStatus.DONE }
     val done = state.tasks.filter { it.status == TaskStatus.DONE }
-    val playableDone = done.filter {
-        !it.fileUri.isNullOrBlank() && Library.kindOf(it.fileName.ifBlank { it.title }) != null
+    val playableDone = remember(done) {
+        done.filter {
+            !it.fileUri.isNullOrBlank() && Library.kindOf(it.fileName.ifBlank { it.title }) != null
+        }
     }
     val waitingWifi = Prefs.wifiOnly(context) &&
         !Net.isWifi(context) &&
@@ -71,6 +85,27 @@ fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
         ScheduleTime.line(scheduleMinutes)
     } else {
         ""
+    }
+
+    val activeCount = state.tasks.count { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+    val running = state.tasks.filter { it.status == TaskStatus.RUNNING }
+    val speedBps = running.sumOf { it.speedSamples.lastOrNull() ?: 0L }
+    val speedLabel = if (speedBps > 0L) Files.human(speedBps) + "/s" else "0 B/s"
+    val now = System.currentTimeMillis()
+    val doneToday = state.tasks.count { task ->
+        task.status == TaskStatus.DONE &&
+            isToday(if (task.finishedAt > 0L) task.finishedAt else task.createdAt, now)
+    }
+    var freeBytes by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(done.size, activeCount) {
+        freeBytes = withContext(Dispatchers.IO) { Files.freeBytes(app) }
+    }
+
+    val finishedCount = done.size
+    var lastFinished by remember { mutableStateOf(finishedCount) }
+    LaunchedEffect(finishedCount) {
+        if (finishedCount > lastFinished) Haptics.complete(view)
+        lastFinished = finishedCount
     }
 
     Column(
@@ -89,12 +124,20 @@ fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
             )
             if (state.tasks.any { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }) {
                 TextButton(onClick = {
+                    Haptics.tap(view)
                     val nowPaused = !state.paused
                     Queue.setPaused(nowPaused)
                     if (!nowPaused) DownloadService.start(context)
                 }) { Text(if (state.paused) "Resume" else "Pause") }
             }
         }
+        Spacer(Modifier.height(Tokens.Space12.dp))
+        DashboardCard(
+            active = activeCount,
+            speed = speedLabel,
+            doneToday = doneToday,
+            free = freeBytes?.let { Files.human(it) }
+        )
         Spacer(Modifier.height(Tokens.Space12.dp))
 
         if (waitingWifi) {
@@ -125,7 +168,11 @@ fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
         }
 
         if (active.isEmpty() && done.isEmpty()) {
-            Text("Nothing here yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            EmptyState(
+                text = "Nothing here yet",
+                actionLabel = "Open browser",
+                onAction = onOpenBrowser
+            )
         }
 
         active.forEach { task ->
@@ -150,6 +197,55 @@ fun DownloadsScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
         }
         Spacer(Modifier.height(Tokens.Space24.dp))
     }
+}
+
+@Composable
+private fun DashboardCard(active: Int, speed: String, doneToday: Int, free: String?) {
+    Card(
+        shape = RoundedCornerShape(Tokens.Radius20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(Tokens.Space12.dp),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
+        ) {
+            Metric(label = "Active", value = active.toString(), modifier = Modifier.weight(1f))
+            Metric(label = "Speed", value = speed, modifier = Modifier.weight(1f))
+            Metric(label = "Done today", value = doneToday.toString(), modifier = Modifier.weight(1f))
+            Metric(label = "Free space", value = free ?: "...", modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun Metric(label: String, value: String, modifier: Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun isToday(millis: Long, now: Long): Boolean {
+    if (millis <= 0L) return false
+    val cal = Calendar.getInstance()
+    cal.timeInMillis = now
+    val year = cal.get(Calendar.YEAR)
+    val day = cal.get(Calendar.DAY_OF_YEAR)
+    cal.timeInMillis = millis
+    return cal.get(Calendar.YEAR) == year && cal.get(Calendar.DAY_OF_YEAR) == day
 }
 
 @Composable
@@ -263,24 +359,33 @@ private fun ActiveRow(task: Task) {
 @Composable
 private fun SpeedChart(samples: List<Long>) {
     val color = MaterialTheme.colorScheme.primary
+    val maxSpeed = remember(samples) {
+        (samples.maxOrNull() ?: 0L).coerceAtLeast(1L).toFloat()
+    }
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .height(Tokens.Chart.dp)
     ) {
-        val max = (samples.maxOrNull() ?: 0L).coerceAtLeast(1L).toFloat()
-        val step = if (samples.size > 1) size.width / (samples.size - 1) else size.width
-        val path = Path()
-        samples.forEachIndexed { index, value ->
-            val x = index * step
-            val y = size.height - (value.toFloat() / max) * size.height
-            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        val count = samples.size
+        if (count > 0) {
+            val step = if (count > 1) size.width / (count - 1) else size.width
+            var lastX = 0f
+            var lastY = size.height - (samples[0].toFloat() / maxSpeed) * size.height
+            for (index in 1 until count) {
+                val x = index * step
+                val y = size.height - (samples[index].toFloat() / maxSpeed) * size.height
+                drawLine(
+                    color = color,
+                    start = Offset(lastX, lastY),
+                    end = Offset(x, y),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                lastX = x
+                lastY = y
+            }
         }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
     }
 }
 

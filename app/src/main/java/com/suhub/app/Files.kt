@@ -519,6 +519,22 @@ object Files {
 
     fun tempSize(context: Context): Long = dirSize(tempRoot(context))
 
+    /** Empties the app cache folder (thumbnails and other cached files) and returns the bytes freed. */
+    fun clearCache(context: Context): Long {
+        val dir = context.applicationContext.cacheDir
+        val before = dirSize(dir)
+        try {
+            dir.listFiles()?.forEach { child ->
+                try {
+                    child.deleteRecursively()
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return before
+    }
+
     /** Clears the temporary download folders and returns the bytes freed. */
     fun clearTemp(context: Context): Long {
         val dir = tempRoot(context)

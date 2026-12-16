@@ -42,6 +42,7 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit, onOpenBrowser:
         DownloadToolsCard()
         FilenameCard()
         HistoryCard()
+        PrivacyCard()
         SettingsCard(light, onLightChange)
         ErrorLogCard()
         AboutCard()

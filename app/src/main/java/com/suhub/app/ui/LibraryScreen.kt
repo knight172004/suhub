@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
@@ -39,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.FileOps
 import com.suhub.app.Files
+import com.suhub.app.Haptics
 import com.suhub.app.Library
 import com.suhub.app.LibraryFile
 import com.suhub.app.LibraryKind
@@ -61,8 +64,15 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
+fun LibraryScreen(
+    onPlay: (List<PlayerItem>, Int) -> Unit,
+    onGoHome: () -> Unit = {},
+    onOpenBrowserUrl: (String) -> Unit = {},
+    onOpenTool: (String) -> Unit = {},
+    onPlayFile: (Task) -> Unit = {}
+) {
     val context = LocalContext.current
+    val view = LocalView.current
     val state by Queue.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
@@ -75,10 +85,30 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
     var selectMode by rememberSaveable { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var createDialog by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
 
     val done = state.tasks.filter { it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
-    val all = Library.files(done)
-    val grouped = Library.group(all, query, sort)
+    val all = remember(done) { Library.files(done) }
+    val grouped = remember(all, query, sort) { Library.group(all, query, sort) }
+
+    if (searchOpen) {
+        GlobalSearchOverlay(
+            onClose = { searchOpen = false },
+            onOpenUrl = { url ->
+                searchOpen = false
+                onOpenBrowserUrl(url)
+            },
+            onPlayFile = { task ->
+                searchOpen = false
+                onPlayFile(task)
+            },
+            onOpenTool = { id ->
+                searchOpen = false
+                onOpenTool(id)
+            }
+        )
+        return
+    }
 
     if (showPlaylists) {
         PlaylistsScreen(
@@ -108,6 +138,12 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = {
+                    Haptics.tap(view)
+                    searchOpen = true
+                }) {
+                    Icon(Icons.Filled.Search, contentDescription = "Search")
+                }
                 Box {
                     TextButton(onClick = { sortMenu = true }) {
                         Text(sort.label)
@@ -199,27 +235,20 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
 
         if (all.isEmpty()) {
             item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = Tokens.Space24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("No media yet", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(Tokens.Space8.dp))
-                    Text(
-                        text = "Downloaded videos and audio show up here",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                EmptyState(
+                    text = "No media yet. Downloaded videos and audio show up here.",
+                    actionLabel = "Open Home",
+                    onAction = onGoHome,
+                    modifier = Modifier.padding(top = Tokens.Space12.dp)
+                )
             }
         } else if (grouped.isEmpty()) {
             item {
-                Text(
+                EmptyState(
                     text = "No matches",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = Tokens.Space16.dp)
+                    actionLabel = "Clear search",
+                    onAction = { query = "" },
+                    modifier = Modifier.padding(top = Tokens.Space8.dp)
                 )
             }
         } else {
@@ -339,6 +368,7 @@ private fun LibraryRow(
     onToggleSelect: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val task = file.task
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -347,6 +377,7 @@ private fun LibraryRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable {
+                Haptics.tap(view)
                 if (selectMode) onToggleSelect() else onPlay()
             }
     ) {

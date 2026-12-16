@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,21 +78,37 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-private enum class ToolKind { LINK, META, HASH, ZIP, IMPORT, STORAGE, FILES, QR, LOCK }
+enum class ToolKind(val id: String, val title: String, val subtitle: String) {
+    LINK("link", "Link analyzer", "Paste a link, see the engine answer and HTTP headers"),
+    META("meta", "Video metadata inspector", "Container, streams, codecs and bitrates of a file"),
+    HASH("hash", "File hash generator", "MD5 and SHA-256 with progress"),
+    ZIP("zip", "Archive extractor", "Unzip into a chosen folder, safely"),
+    IMPORT("import", "Batch URL importer", "Add links from a text file or pasted list"),
+    STORAGE("storage", "Storage analyzer", "Folder sizes and the largest files"),
+    FILES("files", "Private file manager", "Move, rename and delete, plus the hidden folder"),
+    QR("qr", "QR code scanner", "Scan a QR link into the queue or browser"),
+    LOCK("lock", "App lock", "PIN or fingerprint on start and after a timeout");
+
+    companion object {
+        fun byId(id: String?): ToolKind? = values().firstOrNull { it.id == id }
+    }
+}
 
 @Composable
 fun ToolsCentreCard(onOpenBrowser: (String) -> Unit) {
     var open by remember { mutableStateOf<ToolKind?>(null) }
+    val pending by ToolsHandoff.pending.collectAsState()
+    LaunchedEffect(pending) {
+        val wanted = ToolKind.byId(pending)
+        if (wanted != null) {
+            open = wanted
+            ToolsHandoff.clear()
+        }
+    }
     SectionCard("Tools centre") {
-        ToolRow("Link analyzer", "Paste a link, see the engine answer and HTTP headers") { open = ToolKind.LINK }
-        ToolRow("Video metadata inspector", "Container, streams, codecs and bitrates of a file") { open = ToolKind.META }
-        ToolRow("File hash generator", "MD5 and SHA-256 with progress") { open = ToolKind.HASH }
-        ToolRow("Archive extractor", "Unzip into a chosen folder, safely") { open = ToolKind.ZIP }
-        ToolRow("Batch URL importer", "Add links from a text file or pasted list") { open = ToolKind.IMPORT }
-        ToolRow("Storage analyzer", "Folder sizes and the largest files") { open = ToolKind.STORAGE }
-        ToolRow("Private file manager", "Move, rename and delete, plus the hidden folder") { open = ToolKind.FILES }
-        ToolRow("QR code scanner", "Scan a QR link into the queue or browser") { open = ToolKind.QR }
-        ToolRow("App lock", "PIN or fingerprint on start and after a timeout") { open = ToolKind.LOCK }
+        ToolKind.values().forEach { kind ->
+            ToolRow(kind.title, kind.subtitle) { open = kind }
+        }
     }
     open?.let { kind ->
         ToolHost(kind = kind, onClose = { open = null }, onOpenBrowser = onOpenBrowser)
@@ -111,17 +128,7 @@ private fun ToolRow(title: String, subtitle: String, onClick: () -> Unit) {
     }
 }
 
-private fun titleFor(kind: ToolKind): String = when (kind) {
-    ToolKind.LINK -> "Link analyzer"
-    ToolKind.META -> "Video metadata inspector"
-    ToolKind.HASH -> "File hash generator"
-    ToolKind.ZIP -> "Archive extractor"
-    ToolKind.IMPORT -> "Batch URL importer"
-    ToolKind.STORAGE -> "Storage analyzer"
-    ToolKind.FILES -> "Private file manager"
-    ToolKind.QR -> "QR code scanner"
-    ToolKind.LOCK -> "App lock"
-}
+private fun titleFor(kind: ToolKind): String = kind.title
 
 @Composable
 private fun ToolHost(kind: ToolKind, onClose: () -> Unit, onOpenBrowser: (String) -> Unit) {

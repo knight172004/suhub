@@ -53,7 +53,7 @@ fun BookmarksOverlay(controller: BrowserController, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(Tokens.Space12.dp))
             if (list.isEmpty()) {
-                Text("No bookmarks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                EmptyState("No bookmarks yet", actionLabel = "Close", onAction = onClose)
             } else {
                 LazyColumn(Modifier.weight(1f)) {
                     items(list) { mark ->
@@ -118,7 +118,7 @@ fun HistoryOverlay(controller: BrowserController, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(Tokens.Space12.dp))
             if (list.isEmpty()) {
-                Text("Nothing visited yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                EmptyState("Nothing visited yet", actionLabel = "Close", onAction = onClose)
             } else {
                 LazyColumn(Modifier.weight(1f)) {
                     items(list) { entry ->

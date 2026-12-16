@@ -34,6 +34,8 @@ object Prefs {
     private const val KEY_LOCK_BIOMETRIC = "app_lock_biometric"
     private const val KEY_NOTIF_ASKED = "notif_asked"
     private const val KEY_RELIABLE_BG = "reliable_background"
+    private const val KEY_REDUCE_MOTION = "reduce_motion"
+    private const val KEY_PRIVACY_AUTO_CLEAN = "privacy_auto_clean"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -124,11 +126,16 @@ object Prefs {
     }
 
     /** The persisted SAF tree URI for the chosen download folder, empty for the default folders. */
-    fun downloadTree(context: Context): String =
-        store(context).getString(KEY_DOWNLOAD_TREE, null)?.trim().orEmpty()
+    fun downloadTree(context: Context): String {
+        val raw = store(context).getString(KEY_DOWNLOAD_TREE, null)?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        return Vault.unseal(raw) ?: ""
+    }
 
     fun setDownloadTree(context: Context, uri: String) {
-        store(context).edit().putString(KEY_DOWNLOAD_TREE, uri.trim()).apply()
+        val clean = uri.trim()
+        val stored = if (clean.isEmpty()) "" else (Vault.seal(clean) ?: clean)
+        store(context).edit().putString(KEY_DOWNLOAD_TREE, stored).apply()
     }
 
     fun privateFolder(context: Context): Boolean = store(context).getBoolean(KEY_PRIVATE_FOLDER, false)
@@ -214,6 +221,20 @@ object Prefs {
 
     fun setNotifAsked(context: Context) {
         store(context).edit().putBoolean(KEY_NOTIF_ASKED, true).apply()
+    }
+
+    /** Turns the app's animations off regardless of the phone's setting. Off by default. */
+    fun reduceMotion(context: Context): Boolean = store(context).getBoolean(KEY_REDUCE_MOTION, false)
+
+    fun setReduceMotion(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_REDUCE_MOTION, value).apply()
+    }
+
+    /** Daily wipe of private browser data with the cleanup job. Off by default. */
+    fun privacyAutoClean(context: Context): Boolean = store(context).getBoolean(KEY_PRIVACY_AUTO_CLEAN, false)
+
+    fun setPrivacyAutoClean(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_PRIVACY_AUTO_CLEAN, value).apply()
     }
 
     /** The switch that asks for the battery-optimisation exemption and lets boot resume downloads. */

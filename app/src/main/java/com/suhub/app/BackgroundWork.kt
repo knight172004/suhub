@@ -96,6 +96,7 @@ class CleanupWorker(appContext: Context, params: WorkerParameters) : CoroutineWo
         try {
             Files.cleanOldTemp(app)
             HistoryStore.prune(app)
+            if (Prefs.privacyAutoClean(app)) Privacy.wipe(app)
         } catch (t: Throwable) {
             ErrorLog.record(app, "cleanup", t)
         }

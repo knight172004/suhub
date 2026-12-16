@@ -109,15 +109,39 @@ fun SuhubRoot() {
                 }
             ) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
+                    val playNow: (List<PlayerItem>, Int) -> Unit = { items, index ->
+                        play = PlayRequest(items, index, System.nanoTime())
+                    }
+                    val openUrl: (String) -> Unit = { url ->
+                        BrowserHandoff.request(url)
+                        tabIndex = 2
+                    }
+                    val openTool: (String) -> Unit = { id ->
+                        ToolsHandoff.open(id)
+                        tabIndex = 4
+                    }
+                    val playOne: (com.suhub.app.Task) -> Unit = { task ->
+                        play = PlayRequest(listOf(task.toPlayerItem()), 0, System.nanoTime())
+                    }
                     when (tabIndex) {
-                        0 -> HomeScreen()
-                        1 -> DownloadsScreen { items, index ->
-                            play = PlayRequest(items, index, System.nanoTime())
-                        }
+                        0 -> HomeScreen(
+                            onOpenBrowser = { tabIndex = 2 },
+                            onOpenBrowserUrl = openUrl,
+                            onOpenTool = openTool,
+                            onPlayFile = playOne
+                        )
+                        1 -> DownloadsScreen(
+                            onPlay = playNow,
+                            onOpenBrowser = { tabIndex = 2 }
+                        )
                         2 -> BrowserScreen()
-                        3 -> LibraryScreen { items, index ->
-                            play = PlayRequest(items, index, System.nanoTime())
-                        }
+                        3 -> LibraryScreen(
+                            onPlay = playNow,
+                            onGoHome = { tabIndex = 0 },
+                            onOpenBrowserUrl = openUrl,
+                            onOpenTool = openTool,
+                            onPlayFile = playOne
+                        )
                         else -> ToolsScreen(
                             light = light,
                             onLightChange = {

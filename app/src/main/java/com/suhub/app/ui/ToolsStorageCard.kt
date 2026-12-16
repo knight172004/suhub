@@ -51,6 +51,7 @@ fun StorageCard() {
     var hasTree by remember { mutableStateOf(Prefs.downloadTree(context).isNotEmpty()) }
     var privateOn by remember { mutableStateOf(Prefs.privateFolder(context)) }
     var note by remember { mutableStateOf<String?>(null) }
+    var statsLoaded by remember { mutableStateOf(false) }
 
     val treePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -96,6 +97,7 @@ fun StorageCard() {
         folderLabel = Files.downloadFolderLabel(app)
         hasTree = Prefs.downloadTree(app).isNotEmpty()
         privateOn = Prefs.privateFolder(app)
+        statsLoaded = true
     }
 
     SectionCard("Storage") {
@@ -154,12 +156,16 @@ fun StorageCard() {
             fontSize = 12.sp
         )
         Spacer(Modifier.height(Tokens.Space8.dp))
-        InfoLine("Free space", Files.human(freeBytes))
-        InfoLine("App size", Files.human(appSize))
-        InfoLine("Cache size", Files.human(cacheSize))
-        InfoLine("Temp files", Files.human(tempSize))
-        InfoLine("Orphan files", orphanCount.toString() + " · " + Files.human(orphanBytes))
-        InfoLine("Old logs", logCount.toString() + " · " + Files.human(logBytes))
+        if (!statsLoaded) {
+            SkeletonList(rows = 3)
+        } else {
+            InfoLine("Free space", Files.human(freeBytes))
+            InfoLine("App size", Files.human(appSize))
+            InfoLine("Cache size", Files.human(cacheSize))
+            InfoLine("Temp files", Files.human(tempSize))
+            InfoLine("Orphan files", orphanCount.toString() + " · " + Files.human(orphanBytes))
+            InfoLine("Old logs", logCount.toString() + " · " + Files.human(logBytes))
+        }
         Spacer(Modifier.height(Tokens.Space8.dp))
         Button(
             onClick = {
