@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Apply source patch
         run: |
@@ -103,7 +105,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -n 1 | sed 's/.*"\(.*\)"/\1/')
+          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -n 1 | sed 's/.*"\(.*\)"/\1/'
           TAG="v$VERSION"
           REL=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
           DBG=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
@@ -117,7 +119,7 @@ jobs:
           gh release upload "$TAG" "suhub.v$VERSION.apk" --clobber
           gh release upload "$TAG" "suhub.v$VERSION.debug.apk" --clobber
           gh release view "$TAG" --json assets --jq '.assets[].name' > assets.txt
-          while IFS=read -r base; do
+          while IFS= read -r name; do
             if [ "$name" != "suhub.v$VERSION.apk" ] && [ "$name" != "suhub.v$VERSION.debug.apk" ]; then
               case "$name" in
                 *.apk) gh release delete-asset "$TAG" "$name" --yes ;;
@@ -133,7 +135,7 @@ jobs:
           git config user.name "suhub-ci"
           git config user.email "suhub-ci@users.noreply.github.com"
           rm -f tools/patch.b64
-          git add -A
-          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -n 1 | sed 's/.*"\(.*\)"/\1/')
+          git add -A -- app README.md LICENSE .github tools
+          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -n 1 | sed 's/.*"\(.*\)"/\1/'
           git commit -m "Suhub $VERSION sources [skip ci]"
           git push origin HEAD:main
