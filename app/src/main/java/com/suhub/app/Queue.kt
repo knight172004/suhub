@@ -38,6 +38,11 @@ object Queue {
         if (state.tasks.size >= MAX) state else state.add(task)
     }
 
+    fun addAll(tasks: List<Task>) = if (tasks.isEmpty()) Unit else set { state ->
+        val room = (MAX - state.tasks.size).coerceAtLeast(0)
+        if (room == 0) state else state.copy(tasks = state.tasks + tasks.take(room))
+    }
+
     @Synchronized
     fun claimNext(): Task? {
         val (next, claimed) = _state.value.claimNext()
@@ -60,6 +65,8 @@ object Queue {
     fun retry(id: String) = set { it.retry(id) }
     fun remove(id: String) = set { it.remove(id) }
     fun clearFinished() = set { it.clearFinished() }
+    fun moveUp(id: String) = set { it.moveUp(id) }
+    fun moveDown(id: String) = set { it.moveDown(id) }
     fun setPaused(value: Boolean) = set { it.setPaused(value) }
     fun requeueRunning() = set { it.requeueRunning() }
 

@@ -67,4 +67,25 @@ data class QueueState(
     fun runningCount(): Int = tasks.count { it.status == TaskStatus.RUNNING }
 
     fun statusOf(id: String): TaskStatus? = tasks.firstOrNull { it.id == id }?.status
+
+    /** Moves a waiting task one step earlier among the waiting tasks. */
+    fun moveUp(id: String): QueueState = moveQueued(id, -1)
+
+    /** Moves a waiting task one step later among the waiting tasks. */
+    fun moveDown(id: String): QueueState = moveQueued(id, 1)
+
+    private fun moveQueued(id: String, step: Int): QueueState {
+        val queued = tasks.indices.filter { tasks[it].status == TaskStatus.QUEUED }
+        val pos = queued.indexOfFirst { tasks[it].id == id }
+        if (pos < 0) return this
+        val otherPos = pos + step
+        if (otherPos !in queued.indices) return this
+        val a = queued[pos]
+        val b = queued[otherPos]
+        val list = tasks.toMutableList()
+        val held = list[a]
+        list[a] = list[b]
+        list[b] = held
+        return copy(tasks = list)
+    }
 }

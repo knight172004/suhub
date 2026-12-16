@@ -25,7 +25,9 @@ data class Task(
     val cookie: String = "",
     val cookieHost: String = "",
     val direct: Boolean = false,
-    val fallbackUrl: String? = null
+    val fallbackUrl: String? = null,
+    val createdAt: Long = 0L,
+    val finishedAt: Long = 0L
 )
 
 /** What a link looks like before anything is downloaded. */
