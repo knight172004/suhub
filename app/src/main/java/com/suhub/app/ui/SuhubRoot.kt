@@ -1,5 +1,6 @@
 package com.suhub.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,15 +16,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,17 +38,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.suhub.app.Playback
 import com.suhub.app.Prefs
 import com.suhub.app.R
 import com.suhub.app.Tokens
 
 private data class TabItem(val label: String, val icon: ImageVector)
 
-private data class PlayRequest(val items: List<PlayerItem>, val index: Int)
+private data class PlayRequest(
+    val items: List<PlayerItem>,
+    val index: Int,
+    val requestId: Long
+)
 
 @Composable
 fun SuhubRoot() {
@@ -51,6 +63,7 @@ fun SuhubRoot() {
     var light by remember { mutableStateOf(Prefs.lightTheme(context)) }
     var tabIndex by rememberSaveable { mutableStateOf(0) }
     var play by remember { mutableStateOf<PlayRequest?>(null) }
+    val nowPlaying by Playback.nowPlaying.collectAsState()
     val libraryIcon = ImageVector.vectorResource(R.drawable.ic_library_24)
     val tabs = listOf(
         TabItem("Home", Icons.Filled.Home),
@@ -65,15 +78,33 @@ fun SuhubRoot() {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 bottomBar = {
-                    SuhubBottomBar(tabs = tabs, selected = tabIndex, onSelect = { tabIndex = it })
+                    Column {
+                        val now = nowPlaying
+                        if (now != null && play == null) {
+                            MiniPlayerStrip(
+                                title = now.title,
+                                isPlaying = now.isPlaying,
+                                onOpen = {
+                                    play = PlayRequest(now.items, now.index, Playback.sessionId)
+                                },
+                                onToggle = { Playback.toggle() },
+                                onStop = { Playback.stop(context) }
+                            )
+                        }
+                        SuhubBottomBar(tabs = tabs, selected = tabIndex, onSelect = { tabIndex = it })
+                    }
                 }
             ) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
                     when (tabIndex) {
                         0 -> HomeScreen()
-                        1 -> DownloadsScreen { items, index -> play = PlayRequest(items, index) }
+                        1 -> DownloadsScreen { items, index ->
+                            play = PlayRequest(items, index, System.nanoTime())
+                        }
                         2 -> BrowserScreen()
-                        3 -> LibraryScreen { items, index -> play = PlayRequest(items, index) }
+                        3 -> LibraryScreen { items, index ->
+                            play = PlayRequest(items, index, System.nanoTime())
+                        }
                         else -> ToolsScreen(
                             light = light,
                             onLightChange = {
@@ -89,7 +120,58 @@ fun SuhubRoot() {
                 PlayerScreen(
                     items = current.items,
                     startIndex = current.index,
+                    requestId = current.requestId,
                     onClose = { play = null }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerStrip(
+    title: String,
+    isPlaying: Boolean,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+    onStop: () -> Unit
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(Tokens.Row.dp)
+                .clickable(onClick = onOpen)
+                .padding(start = Tokens.Space16.dp, end = Tokens.Space4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onToggle) {
+                if (isPlaying) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_pause_24),
+                        contentDescription = "Pause",
+                        modifier = Modifier.size(Tokens.Icon24.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Play",
+                        modifier = Modifier.size(Tokens.Icon24.dp)
+                    )
+                }
+            }
+            IconButton(onClick = onStop) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Stop playback",
+                    modifier = Modifier.size(Tokens.Icon24.dp)
                 )
             }
         }

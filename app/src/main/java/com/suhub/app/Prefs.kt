@@ -24,6 +24,8 @@ object Prefs {
     private const val KEY_UA_CUSTOM = "ua_custom"
     private const val KEY_DESKTOP = "desktop_mode"
     private const val KEY_FP_NOISE = "fingerprint_noise"
+    private const val KEY_EQ_ENABLED = "equalizer_enabled"
+    private const val KEY_EQ_PRESET = "equalizer_preset"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -152,6 +154,19 @@ object Prefs {
 
     fun setFingerprintNoise(context: Context, value: Boolean) {
         store(context).edit().putBoolean(KEY_FP_NOISE, value).apply()
+    }
+
+    fun equalizerEnabled(context: Context): Boolean =
+        store(context).getBoolean(KEY_EQ_ENABLED, false)
+
+    fun setEqualizerEnabled(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_EQ_ENABLED, value).apply()
+    }
+
+    fun equalizerPreset(context: Context): Int = store(context).getInt(KEY_EQ_PRESET, 0)
+
+    fun setEqualizerPreset(context: Context, preset: Int) {
+        store(context).edit().putInt(KEY_EQ_PRESET, preset.coerceAtLeast(0)).apply()
     }
 
     fun snapshot(context: Context): BackupCodec.Settings = BackupCodec.Settings(

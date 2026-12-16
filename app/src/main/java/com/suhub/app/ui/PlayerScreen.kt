@@ -3,18 +3,26 @@ package com.suhub.app.ui
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Rational
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,9 +33,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -44,14 +53,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -66,7 +79,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -78,22 +90,25 @@ import androidx.media3.ui.PlayerView
 import com.suhub.app.Format
 import com.suhub.app.Library
 import com.suhub.app.LibraryKind
-import com.suhub.app.Positions
+import com.suhub.app.Playback
+import com.suhub.app.PlayerGesture
+import com.suhub.app.PlayerSpeeds
 import com.suhub.app.R
+import com.suhub.app.SleepOption
+import com.suhub.app.SubtitleFile
 import com.suhub.app.Tokens
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 data class PlayerItem(val uri: String, val title: String, val fileName: String)
 
-private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-
-private fun speedLabel(speed: Float): String {
-    val rounded = (speed * 100).toInt()
-    return if (rounded % 100 == 0) "${rounded / 100}x" else "${rounded / 100}.${(rounded % 100) / 10}x"
-}
-
 @Composable
-fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) {
+fun PlayerScreen(
+    items: List<PlayerItem>,
+    startIndex: Int,
+    requestId: Long,
+    onClose: () -> Unit
+) {
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
         return
@@ -104,9 +119,8 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val safeStart = startIndex.coerceIn(0, items.lastIndex)
+    val exo = remember { Playback.player(context) }
     var index by remember { mutableStateOf(safeStart) }
-    val exo = remember { ExoPlayer.Builder(context).build() }
-
     var isPlaying by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var interaction by remember { mutableStateOf(0) }
@@ -114,16 +128,43 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
     var durationMs by remember { mutableStateOf(0L) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubMs by remember { mutableStateOf(0f) }
-    var speed by remember { mutableStateOf(1f) }
+    var speed by remember { mutableStateOf(exo.playbackParameters.speed) }
     var speedMenu by remember { mutableStateOf(false) }
     var subsMenu by remember { mutableStateOf(false) }
-    var textGroups by remember { mutableStateOf<List<Tracks.Group>>(emptyList()) }
+    var audioMenu by remember { mutableStateOf(false) }
+    var timerMenu by remember { mutableStateOf(false) }
+    var abMenu by remember { mutableStateOf(false) }
+    var textGroups by remember { mutableStateOf(exo.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }) }
+    var audioGroups by remember { mutableStateOf(exo.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }) }
     var subtitleTouched by remember { mutableStateOf(false) }
+    var pendingExternal by remember { mutableStateOf(false) }
     var landscape by remember { mutableStateOf(false) }
     var inPip by remember { mutableStateOf(false) }
+    var gestureLabel by remember { mutableStateOf<String?>(null) }
+    var boxWidth by remember { mutableStateOf(1) }
+    var boxHeight by remember { mutableStateOf(1) }
+    var syncDialog by remember { mutableStateOf(false) }
+    var eqDialog by remember { mutableStateOf(false) }
+    val sleepOption by Playback.sleep.collectAsState()
+    val ab by Playback.ab.collectAsState()
 
     val pipSupported = remember {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    }
+
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Throwable) {
+            }
+            val name = displayName(context, uri)
+            val mime = SubtitleFile.mimeFor(name)
+            pendingExternal = true
+            subtitleTouched = true
+            Playback.attachSubtitle(context, uri, mime)
+            gestureLabel = "Subtitle loaded"
+        }
     }
 
     fun bump() {
@@ -132,10 +173,7 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
     }
 
     fun saveNow() {
-        val item = exo.currentMediaItem ?: return
-        val key = item.mediaId
-        val d = exo.duration
-        Positions.save(context, key, exo.currentPosition.coerceAtLeast(0L), if (d > 0L) d else 0L)
+        Playback.saveNow()
     }
 
     fun restoreWindow() {
@@ -186,6 +224,37 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
         exo.trackSelectionParameters = params.build()
     }
 
+    fun selectAudio(groupIndex: Int, trackIndex: Int) {
+        val group = audioGroups.getOrNull(groupIndex) ?: return
+        val params = exo.trackSelectionParameters.buildUpon()
+        params.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        params.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+        exo.trackSelectionParameters = params.build()
+    }
+
+    fun seekBy(deltaMs: Long, label: String) {
+        val d = exo.duration
+        var target = exo.currentPosition + deltaMs
+        if (d > 0L) {
+            target = target.coerceIn(0L, d)
+        } else {
+            target = target.coerceAtLeast(0L)
+        }
+        exo.seekTo(target)
+        positionMs = target
+        gestureLabel = label
+    }
+
+    fun togglePlay() {
+        if (exo.isPlaying) exo.pause() else exo.play()
+    }
+
+    fun closePlayer() {
+        saveNow()
+        setLandscape(false)
+        onClose()
+    }
+
     fun enterPip() {
         if (!pipSupported || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         try {
@@ -197,8 +266,12 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
                 val max = 2.39
                 val min = 1 / 2.39
                 val value = w.toDouble() / h.toDouble()
-                if (value > max) { w = (h * max).toInt(); }
-                if (value < min) { h = (w / min).toInt(); }
+                if (value > max) {
+                    w = (h * max).toInt()
+                }
+                if (value < min) {
+                    h = (w / min).toInt()
+                }
                 if (w > 0 && h > 0) ratio = Rational(w, h)
             }
             activity?.enterPictureInPictureMode(
@@ -209,9 +282,7 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
     }
 
     BackHandler {
-        saveNow()
-        setLandscape(false)
-        onClose()
+        closePlayer()
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -228,63 +299,9 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
     }
 
     DisposableEffect(exo) {
-        val attrs = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
-        exo.setAudioAttributes(attrs, true)
-        exo.setHandleAudioBecomingNoisy(true)
-        val media = items.map { item ->
-            MediaItem.Builder()
-                .setUri(Uri.parse(item.uri))
-                .setMediaId(item.uri)
-                .build()
-        }
-        val startPos = Positions.get(context, items[safeStart].uri)
-        exo.setMediaItems(media, safeStart, startPos)
-        exo.prepare()
-        exo.playWhenReady = true
-        onDispose {
-            try {
-                val item = exo.currentMediaItem
-                if (item != null) {
-                    val d = exo.duration
-                    Positions.save(
-                        context,
-                        item.mediaId,
-                        exo.currentPosition.coerceAtLeast(0L),
-                        if (d > 0L) d else 0L
-                    )
-                }
-            } catch (_: Throwable) {
-            }
-            try {
-                exo.release()
-            } catch (_: Throwable) {
-            }
-            restoreWindow()
-        }
-    }
-
-    DisposableEffect(exo) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-                if (!playing) {
-                    try {
-                        val item = exo.currentMediaItem
-                        if (item != null) {
-                            val d = exo.duration
-                            Positions.save(
-                                context,
-                                item.mediaId,
-                                exo.currentPosition.coerceAtLeast(0L),
-                                if (d > 0L) d else 0L
-                            )
-                        }
-                    } catch (_: Throwable) {
-                    }
-                }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -300,7 +317,7 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 index = exo.currentMediaItemIndex
                 val key = mediaItem?.mediaId ?: return
-                val resume = Positions.get(context, key)
+                val resume = com.suhub.app.Positions.get(context, key)
                 if (resume > 0L && exo.currentPosition < 1000L) {
                     exo.seekTo(resume)
                 }
@@ -309,7 +326,16 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
             override fun onTracksChanged(tracks: Tracks) {
                 val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
                 textGroups = groups
-                if (!subtitleTouched && groups.isNotEmpty() && groups.none { it.isSelected }) {
+                audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
+                if (pendingExternal) {
+                    val extIndex = groups.indexOfFirst { g ->
+                        g.length > 0 && (g.getTrackFormat(0).label == "External" || g.getTrackFormat(0).language == "und")
+                    }
+                    if (extIndex >= 0) {
+                        selectSubtitle(extIndex)
+                        pendingExternal = false
+                    }
+                } else if (!subtitleTouched && groups.isNotEmpty() && groups.none { it.isSelected }) {
                     selectSubtitle(0)
                     subtitleTouched = false
                 }
@@ -321,6 +347,18 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
                 exo.removeListener(listener)
             } catch (_: Throwable) {
             }
+            saveNow()
+        }
+    }
+
+    LaunchedEffect(requestId) {
+        Playback.open(context, items, safeStart, requestId)
+        speed = exo.playbackParameters.speed
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            restoreWindow()
         }
     }
 
@@ -335,25 +373,6 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
         }
     }
 
-    LaunchedEffect(exo) {
-        while (true) {
-            delay(2000L)
-            try {
-                val item = exo.currentMediaItem
-                if (item != null) {
-                    val d = exo.duration
-                    Positions.save(
-                        context,
-                        item.mediaId,
-                        exo.currentPosition.coerceAtLeast(0L),
-                        if (d > 0L) d else 0L
-                    )
-                }
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
     LaunchedEffect(controlsVisible, isPlaying, interaction, scrubbing) {
         if (controlsVisible && isPlaying && !scrubbing) {
             delay(3500L)
@@ -361,23 +380,137 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
         }
     }
 
-    val currentItem = items.getOrNull(index) ?: items.first()
+    LaunchedEffect(gestureLabel) {
+        if (gestureLabel != null) {
+            delay(900L)
+            gestureLabel = null
+        }
+    }
+
+    val currentItem = items.getOrNull(index.coerceIn(0, items.lastIndex)) ?: items.first()
     val audioOnly = Library.kindOf(currentItem.fileName.ifBlank { currentItem.title }) == LibraryKind.AUDIO
     val totalMs = durationMs.coerceAtLeast(1L)
+    val totalAudioTracks = audioGroups.sumOf { it.length }
+    val selectedSubtitleLabel = remember(textGroups) {
+        val selected = textGroups.firstOrNull { it.isSelected }
+        if (selected != null) subtitleLabel(selected) else "CC"
+    }
+    val selectedAudioLabel = remember(audioGroups) {
+        val group = audioGroups.firstOrNull { it.isSelected }
+        if (group != null) audioLabel(group, 0) else "Audio"
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged {
+                boxWidth = it.width.coerceAtLeast(1)
+                boxHeight = it.height.coerceAtLeast(1)
+            }
             .background(Color.Black)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (controlsVisible) {
-                    controlsVisible = false
-                } else {
-                    bump()
-                }
+            .pointerInput(exo) {
+                detectTapGestures(
+                    onTap = {
+                        if (controlsVisible) {
+                            controlsVisible = false
+                        } else {
+                            bump()
+                        }
+                    },
+                    onDoubleTap = { offset ->
+                        val w = boxWidth.coerceAtLeast(1).toFloat()
+                        when {
+                            offset.x < w / 3f -> seekBy(-10_000L, "-10s")
+                            offset.x > w * 2f / 3f -> seekBy(10_000L, "+10s")
+                            else -> {
+                                val willPlay = !exo.isPlaying
+                                if (willPlay) exo.play() else exo.pause()
+                                gestureLabel = if (willPlay) "Playing" else "Paused"
+                            }
+                        }
+                    }
+                )
+            }
+            .pointerInput(exo, boxWidth, boxHeight) {
+                var mode = 0
+                var startX = 0f
+                var totalX = 0f
+                var totalY = 0f
+                var startPos = 0L
+                var targetPos = 0L
+                var startBright = 0.5f
+                var startVol = 0
+                var maxVol = 1
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        mode = 0
+                        startX = offset.x
+                        totalX = 0f
+                        totalY = 0f
+                    },
+                    onDrag = { change, drag ->
+                        change.consume()
+                        totalX += drag.x
+                        totalY += drag.y
+                        if (mode == 0) {
+                            if (abs(totalX) > abs(totalY)) {
+                                mode = 3
+                                startPos = exo.currentPosition.coerceAtLeast(0L)
+                                targetPos = startPos
+                            } else if (startX < boxWidth / 2f) {
+                                mode = 1
+                                startBright = currentBrightness(activity)
+                            } else {
+                                mode = 2
+                                if (audioManager != null) {
+                                    maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                    startVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                }
+                            }
+                        }
+                        val w = boxWidth.coerceAtLeast(1).toFloat()
+                        val h = boxHeight.coerceAtLeast(1).toFloat()
+                        when (mode) {
+                            3 -> {
+                                val dur = durationMs.takeIf { it > 0L } ?: exo.duration.coerceAtLeast(0L)
+                                val delta = PlayerGesture.seekDelta(totalX, w, dur)
+                                var target = startPos + delta
+                                target = if (dur > 0L) target.coerceIn(0L, dur) else target.coerceAtLeast(0L)
+                                targetPos = target
+                                gestureLabel = Format.duration(target / 1000L)
+                            }
+                            1 -> {
+                                val next = (startBright - totalY / h).coerceIn(0.01f, 1f)
+                                applyBrightness(activity, next)
+                                gestureLabel = "Brightness " + (next * 100).toInt() + "%"
+                            }
+                            2 -> {
+                                if (audioManager != null) {
+                                    val delta = (-totalY / h) * maxVol
+                                    val next = (startVol + delta).toInt().coerceIn(0, maxVol)
+                                    if (next != audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) {
+                                        try {
+                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                        } catch (_: Throwable) {
+                                        }
+                                    }
+                                    gestureLabel = "Volume " + (next * 100 / maxVol) + "%"
+                                }
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        if (mode == 3) {
+                            exo.seekTo(targetPos)
+                            positionMs = targetPos
+                        }
+                        mode = 0
+                    },
+                    onDragCancel = {
+                        mode = 0
+                    }
+                )
             }
     ) {
         AndroidView(
@@ -419,6 +552,22 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
             }
         }
 
+        gestureLabel?.let { label ->
+            Surface(
+                modifier = Modifier.align(Alignment.Center),
+                shape = RoundedCornerShape(Tokens.Radius16.dp),
+                color = Color.Black.copy(alpha = 0.72f)
+            ) {
+                Text(
+                    text = label,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = Tokens.Space16.dp, vertical = Tokens.Space8.dp)
+                )
+            }
+        }
+
         AnimatedVisibility(
             visible = controlsVisible && !inPip,
             enter = fadeIn(),
@@ -449,11 +598,7 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = {
-                            saveNow()
-                            setLandscape(false)
-                            onClose()
-                        }) {
+                        IconButton(onClick = { closePlayer() }) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = "Close player",
@@ -561,7 +706,7 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
                                     modifier = Modifier
                                         .clickable {
                                             bump()
-                                            exo.seekTo((exo.currentPosition - 10_000L).coerceAtLeast(0L))
+                                            seekBy(-10_000L, "-10s")
                                         }
                                         .padding(horizontal = Tokens.Space8.dp, vertical = Tokens.Space8.dp)
                                 )
@@ -569,7 +714,7 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
                             IconButton(
                                 onClick = {
                                     bump()
-                                    if (exo.isPlaying) exo.pause() else exo.play()
+                                    togglePlay()
                                 },
                                 modifier = Modifier.size(52.dp)
                             ) {
@@ -601,10 +746,7 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
                                     modifier = Modifier
                                         .clickable {
                                             bump()
-                                            val d = exo.duration
-                                            var target = exo.currentPosition + 10_000L
-                                            if (d > 0L && target > d) target = d
-                                            exo.seekTo(target.coerceAtLeast(0L))
+                                            seekBy(10_000L, "+10s")
                                         }
                                         .padding(horizontal = Tokens.Space8.dp, vertical = Tokens.Space8.dp)
                                 )
@@ -625,27 +767,20 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
                             }
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box {
-                                Text(
-                                    text = speedLabel(speed),
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clickable {
-                                            bump()
-                                            speedMenu = true
-                                        }
-                                        .padding(horizontal = Tokens.Space12.dp, vertical = Tokens.Space8.dp)
-                                )
+                                PlayerChip(PlayerSpeeds.label(speed)) {
+                                    bump()
+                                    speedMenu = true
+                                }
                                 DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
-                                    SPEEDS.forEach { option ->
+                                    PlayerSpeeds.values.forEach { option ->
                                         DropdownMenuItem(
-                                            text = { Text(speedLabel(option)) },
+                                            text = { Text(PlayerSpeeds.label(option)) },
                                             onClick = {
                                                 speed = option
                                                 exo.setPlaybackSpeed(option)
@@ -657,23 +792,18 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
                                 }
                             }
                             Box {
-                                val selectedLabel = remember(textGroups) {
-                                    val selected = textGroups.firstOrNull { it.isSelected }
-                                    if (selected != null) subtitleLabel(selected) else "CC"
+                                PlayerChip(if (textGroups.isEmpty()) "CC" else selectedSubtitleLabel) {
+                                    bump()
+                                    subsMenu = true
                                 }
-                                Text(
-                                    text = if (textGroups.isEmpty()) "CC" else selectedLabel,
-                                    color = if (textGroups.isEmpty()) Color.White.copy(alpha = 0.4f) else Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clickable(enabled = textGroups.isNotEmpty()) {
-                                            bump()
-                                            subsMenu = true
-                                        }
-                                        .padding(horizontal = Tokens.Space12.dp, vertical = Tokens.Space8.dp)
-                                )
                                 DropdownMenu(expanded = subsMenu, onDismissRequest = { subsMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Load subtitle file") },
+                                        onClick = {
+                                            subsMenu = false
+                                            subtitlePicker.launch(arrayOf("*/*"))
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("Off") },
                                         onClick = {
@@ -694,7 +824,92 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
                                     }
                                 }
                             }
-                            Spacer(Modifier.width(Tokens.Space8.dp))
+                            if (totalAudioTracks > 1) {
+                                Box {
+                                    PlayerChip(selectedAudioLabel) {
+                                        bump()
+                                        audioMenu = true
+                                    }
+                                    DropdownMenu(expanded = audioMenu, onDismissRequest = { audioMenu = false }) {
+                                        audioGroups.forEachIndexed { gi, group ->
+                                            for (ti in 0 until group.length) {
+                                                DropdownMenuItem(
+                                                    text = { Text(audioTrackLabel(group, gi, ti)) },
+                                                    onClick = {
+                                                        selectAudio(gi, ti)
+                                                        audioMenu = false
+                                                        bump()
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            PlayerChip("Sync " + PlayerGesture.offsetLabel(Playback.subtitleOffsetMs)) {
+                                bump()
+                                syncDialog = true
+                            }
+                            Box {
+                                PlayerChip(sleepChipLabel(sleepOption)) {
+                                    bump()
+                                    timerMenu = true
+                                }
+                                DropdownMenu(expanded = timerMenu, onDismissRequest = { timerMenu = false }) {
+                                    SleepOption.values().forEach { option ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (sleepOption == option) option.label + "  ✓" else option.label
+                                                )
+                                            },
+                                            onClick = {
+                                                Playback.setSleep(option)
+                                                timerMenu = false
+                                                bump()
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Box {
+                                PlayerChip(if (ab.active) "A-B on" else "A-B") {
+                                    bump()
+                                    abMenu = true
+                                }
+                                DropdownMenu(expanded = abMenu, onDismissRequest = { abMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Set A at " + Format.duration(exo.currentPosition.coerceAtLeast(0L) / 1000L)) },
+                                        onClick = {
+                                            Playback.setPointA()
+                                            abMenu = false
+                                            bump()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Set B at " + Format.duration(exo.currentPosition.coerceAtLeast(0L) / 1000L)) },
+                                        enabled = ab.aMs != null,
+                                        onClick = {
+                                            Playback.setPointB()
+                                            abMenu = false
+                                            bump()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Clear") },
+                                        enabled = ab.aMs != null || ab.bMs != null,
+                                        onClick = {
+                                            Playback.clearAb()
+                                            abMenu = false
+                                            bump()
+                                        }
+                                    )
+                                }
+                            }
+                            PlayerChip("EQ") {
+                                bump()
+                                eqDialog = true
+                            }
                         }
                         Spacer(Modifier.height(Tokens.Space8.dp))
                     }
@@ -702,6 +917,40 @@ fun PlayerScreen(items: List<PlayerItem>, startIndex: Int, onClose: () -> Unit) 
             }
         }
     }
+
+    if (syncDialog) {
+        SubtitleSyncDialog(
+            initialMs = Playback.subtitleOffsetMs,
+            onDismiss = { syncDialog = false },
+            onChange = { ms ->
+                Playback.subtitleOffsetMs = ms
+                if (!exo.isPlaying) {
+                    try {
+                        exo.seekTo(exo.currentPosition.coerceAtLeast(0L))
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        )
+    }
+
+    if (eqDialog) {
+        EqualizerDialog(onDismiss = { eqDialog = false })
+    }
+}
+
+@Composable
+private fun PlayerChip(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = if (enabled) Color.White else Color.White.copy(alpha = 0.4f),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(Tokens.Radius12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = Tokens.Space12.dp, vertical = Tokens.Space8.dp)
+    )
 }
 
 private fun subtitleLabel(group: Tracks.Group): String {
@@ -710,4 +959,72 @@ private fun subtitleLabel(group: Tracks.Group): String {
     val label = format.label?.takeIf { it.isNotBlank() }
     val language = format.language?.takeIf { it.isNotBlank() }
     return label ?: language?.uppercase() ?: "Track"
+}
+
+private fun audioLabel(group: Tracks.Group, index: Int): String {
+    if (group.length <= 0) return "Audio " + (index + 1)
+    val format = group.getTrackFormat(0)
+    val label = format.label?.takeIf { it.isNotBlank() }
+    val language = format.language?.takeIf { it.isNotBlank() }
+    val parts = ArrayList<String>()
+    if (label != null) parts.add(label)
+    if (language != null && !language.equals(label, ignoreCase = true)) parts.add(language.uppercase())
+    return if (parts.isEmpty()) "Audio " + (index + 1) else parts.joinToString(" · ")
+}
+
+private fun audioTrackLabel(group: Tracks.Group, groupIndex: Int, trackIndex: Int): String {
+    if (trackIndex < group.length) {
+        val format = group.getTrackFormat(trackIndex)
+        val label = format.label?.takeIf { it.isNotBlank() }
+        val language = format.language?.takeIf { it.isNotBlank() }
+        val parts = ArrayList<String>()
+        if (label != null) parts.add(label)
+        if (language != null && !language.equals(label, ignoreCase = true)) parts.add(language.uppercase())
+        if (parts.isNotEmpty()) return parts.joinToString(" · ")
+    }
+    return audioLabel(group, groupIndex)
+}
+
+private fun sleepChipLabel(option: SleepOption): String = when (option) {
+    SleepOption.OFF -> "Timer"
+    SleepOption.MIN15 -> "15m"
+    SleepOption.MIN30 -> "30m"
+    SleepOption.MIN60 -> "60m"
+    SleepOption.END -> "End timer"
+}
+
+private fun displayName(context: Context, uri: Uri): String {
+    return try {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        } ?: uri.lastPathSegment ?: "subtitle.srt"
+    } catch (_: Throwable) {
+        uri.lastPathSegment ?: "subtitle.srt"
+    }
+}
+
+private fun currentBrightness(activity: Activity?): Float {
+    val window = activity?.window ?: return 0.5f
+    val current = window.attributes.screenBrightness
+    if (current >= 0f) return current
+    return try {
+        Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+    } catch (_: Throwable) {
+        0.5f
+    }
+}
+
+private fun applyBrightness(activity: Activity?, value: Float) {
+    val window = activity?.window ?: return
+    try {
+        val attrs = window.attributes
+        attrs.screenBrightness = value.coerceIn(0.01f, 1f)
+        window.attributes = attrs
+    } catch (_: Throwable) {
+    }
 }

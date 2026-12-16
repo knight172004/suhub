@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -30,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,6 +50,7 @@ import com.suhub.app.Library
 import com.suhub.app.LibraryFile
 import com.suhub.app.LibraryKind
 import com.suhub.app.LibrarySort
+import com.suhub.app.Playlists
 import com.suhub.app.Queue
 import com.suhub.app.Renames
 import com.suhub.app.Task
@@ -67,10 +70,29 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
     var renameTarget by remember { mutableStateOf<Task?>(null) }
     var moveTarget by remember { mutableStateOf<Task?>(null) }
     var moveError by remember { mutableStateOf<String?>(null) }
+    var playlists by remember { mutableStateOf(Playlists.load(context)) }
+    var showPlaylists by rememberSaveable { mutableStateOf(false) }
+    var selectMode by rememberSaveable { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<String>() }
+    var createDialog by remember { mutableStateOf(false) }
 
     val done = state.tasks.filter { it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
     val all = Library.files(done)
     val grouped = Library.group(all, query, sort)
+
+    if (showPlaylists) {
+        PlaylistsScreen(
+            playlists = playlists,
+            tasks = done,
+            onBack = { showPlaylists = false },
+            onPlay = onPlay,
+            onChange = { updated ->
+                playlists = updated
+                Playlists.save(context, updated)
+            }
+        )
+        return
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -137,7 +159,42 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
                 singleLine = true,
                 shape = RoundedCornerShape(Tokens.Radius16.dp)
             )
-            Spacer(Modifier.height(Tokens.Space16.dp))
+            Spacer(Modifier.height(Tokens.Space12.dp))
+        }
+        item {
+            if (selectMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = selected.size.toString() + " selected",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { createDialog = true },
+                        enabled = selected.isNotEmpty()
+                    ) { Text("Create playlist") }
+                    TextButton(onClick = {
+                        selected.clear()
+                        selectMode = false
+                    }) { Text("Cancel") }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { showPlaylists = true }) { Text("Playlists") }
+                    TextButton(onClick = {
+                        selected.clear()
+                        selectMode = true
+                    }) { Text("Select") }
+                }
+            }
+            Spacer(Modifier.height(Tokens.Space8.dp))
         }
 
         if (all.isEmpty()) {
@@ -187,6 +244,15 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
                         onMove = {
                             moveError = null
                             moveTarget = file.task
+                        },
+                        selectMode = selectMode,
+                        selected = selected.contains(file.task.id),
+                        onToggleSelect = {
+                            if (selected.contains(file.task.id)) {
+                                selected.remove(file.task.id)
+                            } else {
+                                selected.add(file.task.id)
+                            }
                         }
                     )
                     Spacer(Modifier.height(Tokens.Space8.dp))
@@ -194,6 +260,24 @@ fun LibraryScreen(onPlay: (List<PlayerItem>, Int) -> Unit) {
             }
         }
         item { Spacer(Modifier.height(Tokens.Space24.dp)) }
+    }
+
+    if (createDialog) {
+        CreatePlaylistDialog(
+            suggestedName = "Playlist " + (playlists.size + 1),
+            itemCount = selected.size,
+            onDismiss = { createDialog = false },
+            onCreate = { name ->
+                val updated = Playlists.create(playlists, name, selected.toList(), System.currentTimeMillis())
+                if (updated != playlists) {
+                    playlists = updated
+                    Playlists.save(context, updated)
+                    selected.clear()
+                    selectMode = false
+                    createDialog = false
+                }
+            }
+        )
     }
 
     renameTarget?.let { task ->
@@ -245,7 +329,15 @@ fun Task.toPlayerItem(): PlayerItem =
     )
 
 @Composable
-private fun LibraryRow(file: LibraryFile, onPlay: () -> Unit, onRename: () -> Unit, onMove: () -> Unit) {
+private fun LibraryRow(
+    file: LibraryFile,
+    onPlay: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    selectMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {}
+) {
     val context = LocalContext.current
     val task = file.task
     var menu by remember { mutableStateOf(false) }
@@ -254,7 +346,9 @@ private fun LibraryRow(file: LibraryFile, onPlay: () -> Unit, onRename: () -> Un
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onPlay)
+            .clickable {
+                if (selectMode) onToggleSelect() else onPlay()
+            }
     ) {
         Row(
             modifier = Modifier
@@ -262,6 +356,12 @@ private fun LibraryRow(file: LibraryFile, onPlay: () -> Unit, onRename: () -> Un
                 .padding(start = Tokens.Space16.dp, end = Tokens.Space4.dp, top = Tokens.Space12.dp, bottom = Tokens.Space12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (selectMode) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onToggleSelect() }
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = task.fileName.ifBlank { task.title },
@@ -283,7 +383,7 @@ private fun LibraryRow(file: LibraryFile, onPlay: () -> Unit, onRename: () -> Un
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Box {
+            if (!selectMode) Box {
                 IconButton(onClick = { menu = true }) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
