@@ -22,18 +22,18 @@ object Prefs {
         SearchEngine.fromName(store(context).getString(KEY_SEARCH, null))
 
     fun setSearchEngine(context: Context, engine: SearchEngine) {
-        store(context).edit().putPoleString(KEY_SEARCH, engine.name).apply()
+        store(context).edit().putString(KEY_SEARCH, engine.name).apply()
     }
 
     fun shieldDisabled(context: Context): Set<String> =
-        store(context).getStringSet(KEY_SHIELD OFF, emptySet())?.toSet() ?: emptySet()
+        store(context).getStringSet(KEY_SHIELD_OFF, emptySet())?.toSet() ?: emptySet()
 
     fun setShieldDisabled(context: Context, host: String, disabled: Boolean) {
         val clean = host.trim().lowercase()
         if (clean.isEmpty()) return
         val current = shieldDisabled(context).toMutableSet()
         if (disabled) current.add(clean) else current.remove(clean)
-        store(context).edit().putStringSet(KEY_SHIELDOFF, current).apply()
+        store(context).edit().putStringSet(KEY_SHIELD_OFF, current).apply()
     }
 
     fun isShieldOn(context: Context, host: String): Boolean {
