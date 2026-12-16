@@ -1,0 +1,117 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      SUHUB_KEY_ALIAS: suhub
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER=""
+          for p in "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager" "$(command -v sdkmanager || true)"; do
+            if [ -x "$p" ]; then SDKMANAGER="$p"; break; fi
+          done
+          echo "sdkmanager: $SDKMANAGER"
+          if [ -z "$SDKMANAGER" ]; then echo "no sdkmanager found"; exit 1; fi
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+
+      - name: Decode release keystore
+        env:
+          SUHUB_KEYSTORE_B64: ${{ secrets.SUHUB_KEYSTORE_B64 }}
+          SUHUB_KEYSTORE_PASSWORD: ${{ secrets.SUHUB_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUHUB_KEYSTORE_B64:-}" ]; then echo "::error::SUHUB_KEYSTORE_B64 secret is missing"; exit 1; fi
+          if [ -z "${SUHUB_KEYSTORE_PASSWORD:-}" ]; then echo "::error::SUHUB_KEYSTORE_PASSWORD secret is missing"; exit 1; fi
+          mkdir -p keystore
+          printf '%s' "$SUHUB_KEYSTORE_B64" | base64 -d > keystore/suhub-release.jks
+          keytool -list -keystore keystore/suhub-release.jks -storepass "$SUHUB_KEYSTORE_PASSWORD" | head -5
+
+      - name: Unit tests
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build debug and signed release
+        env:
+          SUHUB_KEYSTORE_PASSWORD: ${{ secrets.SUHUB_KEYSTORE_PASSWORD }}
+        run: gradle assembleDebug assembleRelease --no-daemon --stacktrace
+
+      - name: Check the release APK is signed
+        run: |
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          echo "release apk: $APK"
+          case "$APK" in
+            *unsigned*) echo "release APK is unsigned"; exit 1 ;;
+          esac
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* "$ANDROID_HOME"/build-tools/* 2>/dev/null | tail -n 1)
+          "$BT/apksigner" verify --print-certs "$APK" | head -8
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: suhub-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: suhub-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -n 1 | sed 's/.*"\(.*\)"/\1/')
+          TAG="v$VERSION"
+          REL=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          DBG=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          cp "$REL" "suhub.v$VERSION.apk"
+          cp "$DBG" "suhub.v$VERSION.debug.apk"
+          ls -l "suhub.v$VERSION.apk" "suhub.v$VERSION.debug.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" \
+            --title "Suhub $VERSION" \
+            --notes "" \
+            --target "$GITHUB_SHA"
+          gh release upload "$TAG" "suhub.v$VERSION.apk" --clobber
+          gh release upload "$TAG" "suhub.v$VERSION.debug.apk" --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name' > assets.txt
+          while IFS= read -r name; do
+            if [ "$name" != "suhub.v$VERSION.apk" ] && [ "$name" != "suhub.v$VERSION.debug.apk" ]; then
+              case "$name" in
+                *.apk) gh release delete-asset "$TAG" "$name" --yes ;;
+              esac
+            fi
+          done < assets.txt
+          echo "published $TAG"
