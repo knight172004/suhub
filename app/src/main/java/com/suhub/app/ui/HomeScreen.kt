@@ -61,6 +61,7 @@ import com.suhub.app.Task
 import com.suhub.app.Thumbs
 import com.suhub.app.Tokens
 import com.suhub.app.Urls
+import com.suhub.app.browser.SniffStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -158,13 +159,16 @@ fun HomeScreen() {
         Spacer(Modifier.height(Tokens.Space16.dp))
         Button(
             onClick = {
+                val sniffed = SniffStore.bestFallback(clean)
                 val task = Task(
                     id = UUID.randomUUID().toString(),
                     url = clean,
                     mode = mode,
                     formatId = if (mode == Mode.VIDEO) preview?.bestFormatId else null,
                     title = preview?.title ?: "",
-                    sizeBytes = if (mode == Mode.VIDEO) (preview?.sizeBytes ?: 0L) else 0L
+                    sizeBytes = if (mode == Mode.VIDEO) (preview?.sizeBytes ?: 0L) else 0L,
+                    referer = if (sniffed != null) clean else "",
+                    fallbackUrl = sniffed?.url
                 )
                 Queue.add(task)
                 DownloadService.start(app)
