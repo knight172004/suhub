@@ -73,69 +73,9 @@ fun StartPage(controller: BrowserController, version: Int) {
                     }
                 })
             )
-            if (frequent.isNotEmpty()) {
-                Spacer(Modifier.height(Tokens.Space20.dp))
-                Text("Frequent sites", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(Tokens.Space8.dp))
-                frequent.forEach { site ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { controller.openInActive(site.url) }
-                            .padding(vertical = Tokens.Space8.dp)
-                    ) {
-                        Text(site.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            text = site.host,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-            if (bookmarks.isNotEmpty()) {
-                Spacer(Modifier.height(Tokens.Space16.dp))
-                Text("Bookmarks", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(Tokens.Space8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
-                ) {
-                    bookmarks.forEach { mark ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { controller.openInActive(mark.url) },
-                            label = { Text(mark.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        )
-                    }
-                }
-            }
-            if (recent.isNotEmpty()) {
-                Spacer(Modifier.height(Tokens.Space16.dp))
-                Text("Recent", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(Tokens.Space8.dp))
-                recent.forEach { entry ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { controller.openInActive(entry.url) }
-                            .padding(vertical = Tokens.Space8.dp)
-                    ) {
-                        Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            text = BrowserUrl.displayUrl(entry.url),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+            FrequentSitesSection(frequent) { url -> controller.openInActive(url) }
+            BookmarksSection(bookmarks) { url -> controller.openInActive(url) }
+            RecentSection(recent) { url -> controller.openInActive(url) }
             Spacer(Modifier.height(Tokens.Space24.dp))
         }
     }
