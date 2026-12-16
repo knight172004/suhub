@@ -1,5 +1,7 @@
 package com.suhub.app.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -29,11 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.dp
+import androidx.compose.ui.sp
 import com.suhub.app.Engine
 import com.suhub.app.EngineState
 import com.suhub.app.Files
+import com.suhub.app.Prefs
+import com.suhub.app.browser.SearchEngine
 import com.suhub.app.Tokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,6 +53,8 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit) {
     val note by Engine.updateNote.collectAsState()
 
     var refresh by remember { mutableStateOf(0) }
+    var engine by remember { mutableStateOf(Prefs.searchEngine(context)) }
+    var engineMenu by remember { mutableStateOf(false) }
     var appSize by remember { mutableStateOf(0L) }
     var cacheSize by remember { mutableStateOf(0L) }
     var tempSize by remember { mutableStateOf(0L) }
@@ -57,7 +65,7 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit) {
         val sizes = withContext(Dispatchers.IO) {
             Triple(Files.appSize(app), Files.cacheSize(app), Files.tempSize(app))
         }
-        appSize = sizes.first
+        aptSize = sizes.first
         cacheSize = sizes.second
         tempSize = sizes.third
     }
@@ -127,11 +135,35 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit) {
                 Text("Light theme", modifier = Modifier.weight(1f))
                 Switch(checked = light, onCheckedChange = onLightChange)
             }
+            Box {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(Tokens.Row.dp)
+                        .clickable { engineMenu = true }
+                ) {
+                    Text("Search engine", modifier = Modifier.weight(1f))
+                    Text(engine.label, color = MaterialTheme.colorScheme.primary)
+                }
+                DropdownMenu(expanded = engineMenu, onDismissRequest = { engineMenu = false }) {
+                    SearchEngine.values().forEach { item ->
+                        DropdownMenuItem(
+                            text = { Text(item.label) },
+                            onClick = {
+                                Prefs.setSearchEngine(context, item)
+                                engine = item
+                                engineMenu = false
+                            }
+                        )
+                    }
+                }
+            }
         }
 
         SectionCard("About") {
             InfoLine("App", "Suhub")
-            InfoLine("Version", "1.0.0")
+            InfoLine("Version", "1.1.0")
             InfoLine("Engine", "yt-dlp + ffmpeg")
         }
 
