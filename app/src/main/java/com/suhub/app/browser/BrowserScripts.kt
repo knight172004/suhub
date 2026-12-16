@@ -4,15 +4,53 @@ package com.suhub.app.browser
 object BrowserScripts {
 
     private const val MEDIA_HOOK = """
+  function absolutize(u) {
+    try {
+      if (typeof u !== 'string') return '';
+      var s = u.trim();
+      if (!s || s.length < 5 || s.length > 2048) return '';
+      if (s.indexOf('blob:') === 0 || s.indexOf('data:') === 0 || s.indexOf('javascript:') === 0) return '';
+      if (s.indexOf('//') === 0) s = location.protocol + s;
+      if (s.indexOf('http://') !== 0 && s.indexOf('https://') !== 0) s = new URL(s, location.href).href;
+      if (s.indexOf('http://') === 0 || s.indexOf('https://') === 0) return s;
+    } catch (e) {}
+    return '';
+  }
+  function mediaUrl(u) {
+    try {
+      var s = absolutize(u);
+      if (!s) return '';
+      var low = s.toLowerCase();
+      if (/\.(?:m3u8|mpd|mp4|m4v|webm|mkv|mov|3gp|mp3|m4a|aac|ogg|opus|wav|flac|zip|pdf|apk|srt|vtt|ass|ssa)(?:[?#]|${'$'})/.test(low)) return s;
+      if (low.indexOf('videoplayback') >= 0) return s;
+      if (low.indexOf('.m3u8') >= 0 || low.indexOf('.mpd') >= 0) return s;
+    } catch (e) {}
+    return '';
+  }
   function report(u) {
     try {
-      if (typeof u !== 'string' || u.length < 5 || u.length > 2048) return;
-      if (u.indexOf('//') === 0) u = location.protocol + u;
-      if (u.indexOf('http://') !== 0 && u.indexOf('https://') !== 0) {
-        if (u.indexOf('data:') === 0 || u.indexOf('blob:') === 0 || u.indexOf('javascript:') === 0) return;
-        u = new URL(u, location.href).href;
-      }
-      if (u.indexOf('http://') === 0 || u.indexOf('https://') === 0) SuhubBridge.media(u);
+      var s = mediaUrl(u);
+      if (s) SuhubBridge.media(s);
+    } catch (e) {}
+  }
+  function reportRaw(u) {
+    try {
+      var s = absolutize(u);
+      if (s) SuhubBridge.media(s);
+    } catch (e) {}
+  }
+  function reportTyped(u, kind, mime) {
+    try {
+      var s = absolutize(u);
+      if (!s) return;
+      SuhubBridge.meta(JSON.stringify({ t: document.title || '', m: [{ u: s, k: kind || '', mt: mime || '', d: 0, w: 0, h: 0 }] }));
+    } catch (e) {}
+  }
+  var metaTimer = 0;
+  function scanMetaSoon() {
+    try {
+      if (metaTimer) return;
+      metaTimer = setTimeout(function() { metaTimer = 0; scanMeta(); }, 250);
     } catch (e) {}
   }
   function scan(root) {
@@ -21,24 +59,17 @@ object BrowserScripts {
       var nodes = root.querySelectorAll('video,audio,source,track');
       for (var i = 0; i < nodes.length; i++) {
         var n = nodes[i];
-        if (n.currentSrc) report(n.currentSrc);
-        if (n.src) report(n.src);
-        if (n.getAttribute) {
-          var d = n.getAttribute('data-src');
-          if (d) report(d);
-        }
-      }
-      var imgs = root.querySelectorAll('img');
-      var imgLimit = Math.min(imgs.length, 30);
-      for (var j = 0; j < imgLimit; j++) {
-        if (imgs[j].currentSrc) report(imgs[j].currentSrc);
-        else if (imgs[j].src) report(imgs[j].src);
+        var u = n.currentSrc || n.src || '';
+        if (!u && n.getAttribute) u = n.getAttribute('data-src') || '';
+        if (!u) continue;
+        if (mediaUrl(u)) report(u);
+        else scanMetaSoon();
       }
       var links = root.querySelectorAll('a[href]');
       var linkLimit = Math.min(links.length, 60);
       for (var k = 0; k < linkLimit; k++) {
         var h = links[k].getAttribute('href') || '';
-        if (h && h.length < 1024 && /\.(?:mp4|m4v|webm|mkv|mov|ts|mp3|m4a|aac|ogg|opus|flac|zip|pdf|apk|srt|vtt|ass)(?:[?#]|$)/i.test(h)) report(h);
+        if (h && h.length < 1024 && mediaUrl(h)) reportRaw(h);
       }
     } catch (e) {}
   }
@@ -46,19 +77,38 @@ object BrowserScripts {
     try {
       var title = document.title || '';
       var out = [];
-      var nodes = document.querySelectorAll('video,audio');
+      var nodes = document.querySelectorAll('video,audio,source');
       for (var i = 0; i < nodes.length && out.length < 12; i++) {
         var n = nodes[i];
+        var tag = n.tagName ? n.tagName.toLowerCase() : '';
         var u = n.currentSrc || n.src || '';
         if (!u && n.getAttribute) u = n.getAttribute('data-src') || '';
+        u = absolutize(u);
         if (!u) continue;
-        var item = { u: u };
-        if (isFinite(n.duration) && n.duration > 0) item.d = Math.round(n.duration);
-        if (n.videoWidth > 0) item.w = n.videoWidth;
-        if (n.videoHeight > 0) item.h = n.videoHeight;
+        var item = { u: u, k: tag === 'audio' ? 'audio' : 'video', mt: n.type || '' };
+        var media = (tag === 'source' && n.parentElement) ? n.parentElement : n;
+        if (media && isFinite(media.duration) && media.duration > 0) item.d = Math.round(media.duration);
+        if (media && media.videoWidth > 0) item.w = media.videoWidth;
+        if (media && media.videoHeight > 0) item.h = media.videoHeight;
         out.push(item);
       }
-      if (title || out.length > 0) SuhubBridge.meta(JSON.stringify({ t: title, m: out }));
+      var imgs = [];
+      var imgNodes = document.querySelectorAll('img');
+      var imgLimit = Math.min(imgNodes.length, 60);
+      for (var j = 0; j < imgLimit && imgs.length < 20; j++) {
+        var im = imgNodes[j];
+        var w = im.naturalWidth || 0;
+        var h = im.naturalHeight || 0;
+        if (w < 200 || h < 200) continue;
+        var iu = absolutize(im.currentSrc || im.src || '');
+        if (!iu) continue;
+        var il = iu.toLowerCase();
+        if (/\.svg(?:[?#]|${'$'})|\.ico(?:[?#]|${'$'})/.test(il)) continue;
+        if (/(?:^|[/_.-])(?:favicon|icon|icons|logo|logos|sprite|sprites|avatar|emoji)(?:[/_.-]|${'$'})/.test(il)) continue;
+        if (/hqdefault|mqdefault|sddefault|maxresdefault/.test(il)) continue;
+        imgs.push({ u: iu, w: w, h: h });
+      }
+      if (title || out.length > 0 || imgs.length > 0) SuhubBridge.meta(JSON.stringify({ t: title, m: out, i: imgs }));
     } catch (e) {}
   }
   scan(document);
@@ -67,15 +117,19 @@ object BrowserScripts {
   try { setTimeout(scanMeta, 4500); } catch (e) {}
   try {
     var scriptNodes = document.querySelectorAll('script');
-    var mediaUrlRe = /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mpd|mp4|webm|m4v|mov|mkv|mp3|m4a|aac|ogg|opus|flac)(?:\?[^\s"'<>\\]*)?/gi;
+    var urlRe = /https?:\/\/[^\s"'<>\\]+/gi;
     for (var si = 0; si < scriptNodes.length && si < 60; si++) {
       var txt = scriptNodes[si].textContent || '';
       if (!txt || txt.length > 400000) continue;
       var m;
-      var guard = 0;
-      while ((m = mediaUrlRe.exec(txt)) !== null && guard < 40) {
-        report(m[0]);
-        guard++;
+      var checked = 0;
+      while ((m = urlRe.exec(txt)) !== null && checked < 300) {
+        checked++;
+        var cand = m[0].replace(/[),;}\]]+${'$'}/, '');
+        var low = cand.toLowerCase();
+        if (mediaUrl(cand) || low.indexOf('mime=video') >= 0 || low.indexOf('mime=audio') >= 0) {
+          reportRaw(cand);
+        }
       }
     }
   } catch (e) {}
@@ -89,7 +143,11 @@ object BrowserScripts {
     XMLHttpRequest.prototype.send = function() {
       var self = this;
       this.addEventListener('load', function() {
-        try { report(self.responseURL); } catch (e) {}
+        try {
+          var ct = self.getResponseHeader('content-type') || '';
+          if (mediaUrl(self.responseURL)) report(self.responseURL);
+          else if (/^(?:video|audio)\//i.test(ct) || /mpegurl|dash\+xml/i.test(ct)) reportTyped(self.responseURL, '', ct);
+        } catch (e) {}
       });
       return xhrSend.apply(this, arguments);
     };
@@ -101,7 +159,11 @@ object BrowserScripts {
         var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
         report(u);
         return origFetch.apply(this, arguments).then(function(res) {
-          try { if (res && res.url) report(res.url); } catch (e) {}
+          try {
+            var ct = (res && res.headers && res.headers.get('content-type')) || '';
+            if (res && res.url && mediaUrl(res.url)) report(res.url);
+            else if (res && res.url && (/^(?:video|audio)\//i.test(ct) || /mpegurl|dash\+xml/i.test(ct))) reportTyped(res.url, '', ct);
+          } catch (e) {}
           return res;
         });
       };
@@ -115,7 +177,9 @@ object BrowserScripts {
         enumerable: srcDesc.enumerable,
         get: srcDesc.get,
         set: function(value) {
-          report(value);
+          var s = mediaUrl(value);
+          if (s) SuhubBridge.media(s);
+          else scanMetaSoon();
           return srcDesc.set.call(this, value);
         }
       });
@@ -124,17 +188,25 @@ object BrowserScripts {
   try {
     var obs = new MutationObserver(function(mutations) {
       for (var i = 0; i < mutations.length; i++) {
-        var added = mutations[i].addedNodes;
+        var mu = mutations[i];
+        if (mu.type === 'attributes' && mu.target) {
+          var mt = mu.target.tagName ? mu.target.tagName.toLowerCase() : '';
+          if (mt === 'video' || mt === 'audio' || mt === 'source') {
+            var sv = mu.target.currentSrc || mu.target.src || mu.target.getAttribute('src') || '';
+            if (sv && mediaUrl(sv)) report(sv);
+            else scanMetaSoon();
+          }
+          continue;
+        }
+        var added = mu.addedNodes;
         for (var j = 0; j < added.length; j++) {
           var node = added[j];
           if (!node || node.nodeType !== 1) continue;
           var tag = node.tagName ? node.tagName.toLowerCase() : '';
           if (tag === 'video' || tag === 'audio' || tag === 'source') {
-            if (node.src) report(node.src);
-            if (node.getAttribute) {
-              var d = node.getAttribute('data-src');
-              if (d) report(d);
-            }
+            var nu = node.currentSrc || node.src || (node.getAttribute ? (node.getAttribute('data-src') || '') : '');
+            if (nu && mediaUrl(nu)) report(nu);
+            else scanMetaSoon();
           }
           scan(node);
         }
@@ -153,9 +225,7 @@ object BrowserScripts {
         var entries = performance.getEntriesByType('resource');
         for (var i = 0; i < entries.length; i++) {
           var n = entries[i].name;
-          if (n && (n.indexOf('.mp4') > 0 || n.indexOf('.m3u8') > 0 || n.indexOf('.mpd') > 0 || n.indexOf('.webm') > 0 || n.indexOf('.mp3') > 0 || n.indexOf('.m4a') > 0)) {
-            report(n);
-          }
+          if (n && mediaUrl(n)) report(n);
         }
       } catch (e) {}
     }, 2500);

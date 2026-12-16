@@ -47,7 +47,9 @@ data class DetectedResource(
     val drm: String = "",
     val refusal: String = "",
     val addedAt: Long = 0L
-)
+) {
+    val downloadable: Boolean get() = refusal.isBlank() && drm.isBlank()
+}
 
 data class RequestRecord(
     val url: String,
@@ -80,7 +82,7 @@ object MediaDetector {
     fun isEnabled(context: Context, host: String): Boolean =
         Prefs.browserDetect(context) && SitePerms.detect(context, host)
 
-    /** Every request the browser makes: recorded for the network screen, and media ones become resources. */
+    /** Every request the browser makes: recorded for the network screen, and real media becomes resources. */
     fun onRequest(
         context: Context,
         url: String,
@@ -98,12 +100,15 @@ object MediaDetector {
         if (MediaClassifier.isHlsSegment(url)) return
         val host = BrowserUrl.hostOf(url)
         val ad = MediaDetect.isAdOrTracker(url, host, blockedHosts)
-        val kind = MediaDetect.kindFor(url, accept)
+        val kind = MediaDetect.kindFor(url)
         recordRequest(site, RequestRecord(url, site, host, kind?.label ?: "Request", ad, System.currentTimeMillis()))
         if (ad) return
         if (!isEnabled(app, site)) return
-        if (kind != ResourceKind.VIDEO && kind != ResourceKind.AUDIO) return
-        addResourceStart(app, url, pageUrl, pageTitle, kind, MediaDetect.originFor(url), isPrivate, userAgent)
+        if (kind != null && (kind == ResourceKind.VIDEO || kind == ResourceKind.AUDIO)) {
+            addResourceStart(app, url, pageUrl, pageTitle, kind, MediaDetect.originFor(url), isPrivate, userAgent)
+        } else if (kind == null && MediaDetect.isLikelyMediaRequest(url, accept)) {
+            scheduleVerify(app, url, pageUrl, pageTitle, null, MediaDetect.originFor(url), isPrivate, userAgent)
+        }
     }
 
     fun onPageUrl(
@@ -120,17 +125,24 @@ object MediaDetector {
         val site = BrowserUrl.hostOf(pageUrl)
         if (site.isEmpty() || !isEnabled(app, site)) return
         if (MediaClassifier.isHlsSegment(url)) return
-        val kind = MediaDetect.kindFor(url) ?: return
         if (MediaDetect.isAdOrTracker(url)) return
+        val kind = MediaDetect.kindFor(url)
+        if (kind == null) {
+            if (MediaDetect.isLikelyMediaRequest(url, null)) {
+                scheduleVerify(app, url, pageUrl, pageTitle, null, origin, isPrivate, userAgent)
+            }
+            return
+        }
+        if (kind == ResourceKind.IMAGE) return
         val realOrigin = when {
             MediaDetect.isManifest(url) -> MediaDetect.originFor(url)
-            kind == ResourceKind.IMAGE || kind == ResourceKind.OTHER -> ResourceOrigin.SCRIPT
+            kind == ResourceKind.OTHER -> ResourceOrigin.SCRIPT
             else -> origin
         }
         addResourceStart(app, url, pageUrl, pageTitle, kind, realOrigin, isPrivate, userAgent)
     }
 
-    /** Page title, media element duration and video size reported by the injected page script. */
+    /** Page title, media element duration and video size, and verified content images from the page script. */
     fun onPageMeta(context: Context, pageUrl: String, raw: String, userAgent: String, isPrivate: Boolean) {
         val app = context.applicationContext
         val site = BrowserUrl.hostOf(pageUrl)
@@ -141,7 +153,7 @@ object MediaDetector {
             return
         }
         val title = obj.optString("t", "").trim()
-        val elements = ArrayList<Array<Any>>()
+        val elements = ArrayList<MetaElement>()
         val arr = obj.optJSONArray("m")
         if (arr != null) {
             for (i in 0 until minOf(arr.length(), 12)) {
@@ -152,7 +164,27 @@ object MediaDetector {
                 val w = o.optInt("w", 0)
                 val h = o.optInt("h", 0)
                 val res = if (w > 0 && h > 0) w.toString() + "x" + h else ""
-                elements.add(arrayOf(u, d, res))
+                val declared = o.optString("k", "").lowercase(Locale.US)
+                val mime = o.optString("mt", "").trim()
+                val hint = when {
+                    mime.isNotBlank() && MediaDetect.kindFor(u, mime) != null -> MediaDetect.kindFor(u, mime)
+                    MediaDetect.kindFor(u) != null -> MediaDetect.kindFor(u)
+                    declared == "video" -> ResourceKind.VIDEO
+                    declared == "audio" -> ResourceKind.AUDIO
+                    else -> null
+                }
+                elements.add(MetaElement(u, d, res, hint, mime))
+            }
+        }
+        val images = ArrayList<ImageRef>()
+        val imgArr = obj.optJSONArray("i")
+        if (imgArr != null) {
+            for (i in 0 until minOf(imgArr.length(), 40)) {
+                val o = imgArr.optJSONObject(i) ?: continue
+                val u = o.optString("u", "").trim()
+                val w = o.optInt("w", 0)
+                val h = o.optInt("h", 0)
+                if (BrowserUrl.isHttp(u)) images.add(ImageRef(u, w, h))
             }
         }
         synchronized(this) {
@@ -170,15 +202,12 @@ object MediaDetector {
                     }
                 }
             }
-            elements.forEach { item ->
-                val u = item[0] as String
-                val d = item[1] as Long
-                val res = item[2] as String
-                val idx = list.indexOfFirst { it.url == u }
+            elements.forEach { el ->
+                val idx = list.indexOfFirst { it.url == el.url }
                 if (idx >= 0) {
                     val r = list[idx]
-                    val newRes = if (res.isNotBlank()) res else r.resolution
-                    val newDur = if (d > 0L) d else r.durationSec
+                    val newRes = if (el.resolution.isNotBlank()) el.resolution else r.resolution
+                    val newDur = if (el.durationSec > 0L) el.durationSec else r.durationSec
                     if (newRes != r.resolution || newDur != r.durationSec) {
                         list[idx] = r.copy(resolution = newRes, durationSec = newDur)
                         changed = true
@@ -187,22 +216,44 @@ object MediaDetector {
             }
             if (changed) _resources.value = list
         }
-        elements.forEach { item ->
-            val u = item[0] as String
-            val d = item[1] as Long
-            val res = item[2] as String
-            if (_resources.value.none { it.url == u }) {
-                val kind = MediaDetect.kindFor(u) ?: return@forEach
-                if (MediaDetect.isAdOrTracker(u)) return@forEach
-                addResourceStart(app, u, pageUrl, title, kind, MediaDetect.originFor(u), isPrivate, userAgent)
-                if (d > 0L || res.isNotBlank()) {
-                    updateUrl(u) {
-                        it.copy(durationSec = if (d > 0L) d else it.durationSec, resolution = res.ifBlank { it.resolution })
+        elements.forEach { el ->
+            if (_resources.value.any { it.url == el.url }) return@forEach
+            if (MediaDetect.isAdOrTracker(el.url)) return@forEach
+            val strong = MediaDetect.kindFor(el.url, el.mime.takeIf { it.isNotBlank() })
+            if (strong != null && (strong == ResourceKind.VIDEO || strong == ResourceKind.AUDIO)) {
+                addResourceStart(app, el.url, pageUrl, title, strong, MediaDetect.originFor(el.url), isPrivate, userAgent)
+                if (el.durationSec > 0L || el.resolution.isNotBlank()) {
+                    updateUrl(el.url) {
+                        it.copy(
+                            durationSec = if (el.durationSec > 0L) el.durationSec else it.durationSec,
+                            resolution = el.resolution.ifBlank { it.resolution }
+                        )
                     }
                 }
+            } else if (el.hint == ResourceKind.VIDEO || el.hint == ResourceKind.AUDIO ||
+                MediaDetect.isLikelyMediaRequest(el.url, null)
+            ) {
+                scheduleVerify(app, el.url, pageUrl, title, el.hint, MediaDetect.originFor(el.url), isPrivate, userAgent, el.durationSec, el.resolution)
             }
         }
+        images.forEach { img ->
+            if (!MediaDetect.isContentImage(img.url, img.width, img.height)) return@forEach
+            if (_resources.value.any { it.url == img.url }) return@forEach
+            val res = buildResource(app, img.url, pageUrl, title, ResourceKind.IMAGE, ResourceOrigin.SCRIPT, isPrivate, userAgent)
+                .copy(resolution = img.width.toString() + "x" + img.height)
+            addOrUpdate(res)
+        }
     }
+
+    private data class MetaElement(
+        val url: String,
+        val durationSec: Long,
+        val resolution: String,
+        val hint: ResourceKind?,
+        val mime: String
+    )
+
+    private data class ImageRef(val url: String, val width: Int, val height: Int)
 
     private fun addResourceStart(
         app: Context,
@@ -328,6 +379,151 @@ object MediaDetector {
         _requests.value = all
     }
 
+    private val verifyCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private const val MAX_VERIFY = 120
+
+    private class CandidateProbe(
+        val status: Int,
+        val contentType: String,
+        val sizeBytes: Long,
+        val sniffKind: ResourceKind?,
+        val manifestHls: Boolean,
+        val manifestDash: Boolean,
+        val text: String
+    )
+
+    private fun scheduleVerify(
+        app: Context,
+        url: String,
+        pageUrl: String,
+        pageTitle: String,
+        hint: ResourceKind?,
+        origin: ResourceOrigin,
+        isPrivate: Boolean,
+        userAgent: String,
+        durationSec: Long = 0L,
+        resolution: String = ""
+    ) {
+        if (!fetched.add("verify:" + url)) return
+        if (verifyCount.incrementAndGet() > MAX_VERIFY) return
+        worker.execute {
+            try {
+                val base = buildResource(app, url, pageUrl, pageTitle, hint ?: ResourceKind.VIDEO, origin, isPrivate, userAgent)
+                val probe = probeCandidate(base) ?: return@execute
+                val declared = hint ?: probe.sniffKind
+                val kind = MediaDetect.verifiedKind(declared, probe.contentType) ?: probe.sniffKind ?: return@execute
+                if (kind != ResourceKind.VIDEO && kind != ResourceKind.AUDIO) return@execute
+                if (MediaDetect.isAdOrTracker(url)) return@execute
+                val format = when {
+                    probe.manifestHls -> "HLS"
+                    probe.manifestDash -> "DASH"
+                    MediaDetect.formatOf(url).isNotBlank() -> MediaDetect.formatOf(url)
+                    else -> MediaDetect.formatFromMime(probe.contentType)
+                }
+                val res = buildResource(app, url, pageUrl, pageTitle, kind, origin, isPrivate, userAgent).copy(
+                    format = format,
+                    sizeBytes = probe.sizeBytes,
+                    durationSec = durationSec,
+                    resolution = resolution,
+                    origin = when {
+                        probe.manifestHls -> ResourceOrigin.HLS
+                        probe.manifestDash -> ResourceOrigin.DASH
+                        else -> origin
+                    }
+                )
+                addOrUpdate(res)
+                if (probe.manifestHls || probe.manifestDash) {
+                    val info = if (probe.manifestHls) {
+                        MediaDetect.parseHls(probe.text, url)
+                    } else {
+                        MediaDetect.parseDash(probe.text, url)
+                    }
+                    val refusal = when {
+                        info.refusal.isNotBlank() -> info.refusal
+                        info.drm.isNotBlank() -> info.drm
+                        else -> MediaDetect.refusalFor(url, probe.text, probe.status)
+                    }
+                    updateUrl(url) { old -> mergeManifest(old, ManifestProbe(info.copy(refusal = refusal), probe.sizeBytes)) }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun probeCandidate(res: DetectedResource): CandidateProbe? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(res.url).openConnection() as? HttpURLConnection ?: return null
+            conn.connectTimeout = PROBE_TIMEOUT_MS
+            conn.readTimeout = PROBE_TIMEOUT_MS
+            conn.instanceFollowRedirects = true
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Range", "bytes=0-65535")
+            applyHeaders(conn, res)
+            val status = conn.responseCode
+            if (status !in 200..299) return null
+            val contentType = conn.contentType.orEmpty()
+            val lower = contentType.lowercase(Locale.US)
+            val out = ByteArrayOutputStream()
+            conn.inputStream.use { input ->
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (total < 2048) {
+                    val n = input.read(buf, 0, minOf(buf.size, 2048 - total))
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    total += n
+                }
+                val peek = String(out.toByteArray(), Charsets.UTF_8).trimStart()
+                val looksManifest = peek.startsWith("#EXTM3U") || peek.contains("<MPD", ignoreCase = true) ||
+                    lower.contains("mpegurl") || lower.contains("dash+xml")
+                if (looksManifest) {
+                    var read = total
+                    while (read < MANIFEST_LIMIT) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        read += n
+                    }
+                }
+            }
+            val bytes = out.toByteArray()
+            val text = String(bytes, Charsets.UTF_8)
+            val head = text.trimStart().take(64).lowercase(Locale.US)
+            if (head.startsWith("<!doctype html") || head.startsWith("<html")) return null
+            val hls = text.trimStart().startsWith("#EXTM3U") || lower.contains("mpegurl")
+            val dash = text.contains("<MPD", ignoreCase = true) || lower.contains("dash+xml")
+            val size = if (status == 206) {
+                contentRangeTotal(conn.getHeaderField("Content-Range"))
+            } else {
+                conn.contentLengthLong.coerceAtLeast(bytes.size.toLong())
+            }
+            CandidateProbe(
+                status = status,
+                contentType = contentType,
+                sizeBytes = size,
+                sniffKind = if (hls || dash) ResourceKind.VIDEO else null,
+                manifestHls = hls,
+                manifestDash = dash,
+                text = text
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun contentRangeTotal(header: String?): Long {
+        if (header.isNullOrBlank()) return 0L
+        val slash = header.lastIndexOf('/')
+        if (slash < 0) return 0L
+        return header.substring(slash + 1).trim().toLongOrNull() ?: 0L
+    }
+
     private fun scheduleManifest(app: Context, res: DetectedResource) {
         if (!fetched.add("manifest:" + res.url)) return
         worker.execute {
@@ -364,10 +560,13 @@ object MediaDetector {
             if (contentType.contains("text/html") || head.startsWith("<!doctype html") || head.startsWith("<html")) {
                 return ManifestProbe(ManifestInfo(refusal = MediaDetect.REFUSE_NOT_STREAM), 0L)
             }
-            val info = if (MediaDetect.isHls(res.url)) {
-                MediaDetect.parseHls(text, res.url)
-            } else {
-                MediaDetect.parseDash(text, res.url)
+            val trimmed = text.trimStart()
+            val info = when {
+                MediaDetect.isHls(res.url) || contentType.contains("mpegurl") || trimmed.startsWith("#EXTM3U") ->
+                    MediaDetect.parseHls(text, res.url)
+                MediaDetect.isDash(res.url) || contentType.contains("dash+xml") || text.contains("<MPD", ignoreCase = true) ->
+                    MediaDetect.parseDash(text, res.url)
+                else -> MediaDetect.parseHls(text, res.url)
             }
             val refusal = when {
                 info.refusal.isNotBlank() -> info.refusal
@@ -422,31 +621,49 @@ object MediaDetector {
         )
     }
 
+    private class HeadProbe(val sizeBytes: Long, val contentType: String)
+
     private fun scheduleHead(app: Context, res: DetectedResource) {
         if (!fetched.add("head:" + res.url)) return
         worker.execute {
             try {
-                val size = probeHead(res)
-                if (size > 0L) updateUrl(res.url) { old -> if (old.sizeBytes > 0L) old else old.copy(sizeBytes = size) }
+                val probe = probeHead(res) ?: return@execute
+                val ct = probe.contentType
+                val verified = if (ct.isNotBlank()) MediaDetect.verifiedKind(res.kind, ct) else res.kind
+                if (ct.isNotBlank() && verified == null) {
+                    remove(res.id)
+                    return@execute
+                }
+                val kind = verified ?: res.kind
+                updateUrl(res.url) { old ->
+                    old.copy(
+                        kind = kind,
+                        sizeBytes = if (old.sizeBytes > 0L) old.sizeBytes else probe.sizeBytes,
+                        format = if (old.format.isNotBlank()) old.format else MediaDetect.formatFromMime(ct)
+                    )
+                }
             } catch (_: Throwable) {
             }
         }
     }
 
-    private fun probeHead(res: DetectedResource): Long {
+    private fun probeHead(res: DetectedResource): HeadProbe? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = URL(res.url).openConnection() as? HttpURLConnection ?: return 0L
+            conn = URL(res.url).openConnection() as? HttpURLConnection ?: return null
             conn.connectTimeout = PROBE_TIMEOUT_MS
             conn.readTimeout = PROBE_TIMEOUT_MS
             conn.instanceFollowRedirects = true
             conn.requestMethod = "HEAD"
             applyHeaders(conn, res)
             val status = conn.responseCode
-            if (status !in 200..299) return 0L
-            conn.contentLengthLong.coerceAtLeast(0L)
+            if (status == 405 || status == 501) {
+                return probeCandidate(res)?.let { HeadProbe(it.sizeBytes, it.contentType) }
+            }
+            if (status !in 200..299) return null
+            HeadProbe(conn.contentLengthLong.coerceAtLeast(0L), conn.contentType.orEmpty())
         } catch (_: Throwable) {
-            0L
+            null
         } finally {
             try {
                 conn?.disconnect()
@@ -493,6 +710,7 @@ object MediaDetector {
         _resources.value = emptyList()
         _requests.value = emptyList()
         fetched.clear()
+        verifyCount.set(0)
     }
 
     @Synchronized
@@ -523,7 +741,7 @@ object MediaDetector {
         var refused = 0
         val total = selected.size
         selected.forEachIndexed { index, r ->
-            val refusal = r.refusal.ifBlank { MediaDetect.refusalFor(r.url) }
+            val refusal = r.refusal.ifBlank { r.drm }.ifBlank { MediaDetect.refusalFor(r.url) }
             if (refusal.isNotBlank()) {
                 refused++
                 return@forEachIndexed

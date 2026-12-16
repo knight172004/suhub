@@ -1,6 +1,7 @@
 package com.suhub.app.browser
 
 import java.net.URL
+import java.net.URLDecoder
 import java.util.Locale
 
 enum class ResourceKind(val label: String) { VIDEO("Video"), AUDIO("Audio"), IMAGE("Image"), OTHER("Other") }
@@ -79,30 +80,170 @@ object MediaDetect {
 
     fun formatOf(url: String): String {
         val ext = extensionOf(url)
-        return when (ext) {
-            "m3u8" -> "HLS"
-            "mpd" -> "DASH"
-            "m4v" -> "MP4"
-            "m4a" -> "M4A"
-            else -> ext.uppercase(Locale.US)
+        if (ext.isNotEmpty()) {
+            return when (ext) {
+                "m3u8" -> "HLS"
+                "mpd" -> "DASH"
+                "m4v" -> "MP4"
+                "m4a" -> "M4A"
+                else -> ext.uppercase(Locale.US)
+            }
+        }
+        return formatFromMime(queryMimeOf(url))
+    }
+
+    fun formatFromMime(raw: String?): String {
+        val ct = raw?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        return when {
+            ct.contains("mpegurl") -> "HLS"
+            ct.contains("dash+xml") -> "DASH"
+            ct == "video/mp4" -> "MP4"
+            ct == "audio/mp4" || ct == "audio/x-m4a" || ct == "audio/m4a" -> "M4A"
+            ct == "video/webm" || ct == "audio/webm" -> "WEBM"
+            ct == "audio/mpeg" || ct == "audio/mp3" -> "MP3"
+            ct == "video/quicktime" -> "MOV"
+            ct == "video/x-matroska" -> "MKV"
+            ct.startsWith("video/") -> ct.substringAfter('/').uppercase(Locale.US)
+            ct.startsWith("audio/") -> ct.substringAfter('/').uppercase(Locale.US)
+            else -> ""
         }
     }
 
-    fun kindFor(url: String, mime: String? = null): ResourceKind? {
-        val ext = extensionOf(url)
-        val ct = mime?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
-        if (ct.startsWith("video/") || ct.contains("mpegurl") || ct == "application/dash+xml") {
-            return ResourceKind.VIDEO
+    fun queryMimeOf(url: String): String {
+        val q = MediaClassifier.queryOf(url).replace("&amp;", "&")
+        if (q.isEmpty()) return ""
+        for (part in q.split('&')) {
+            val eq = part.indexOf('=')
+            if (eq <= 0) continue
+            val key = part.substring(0, eq).lowercase(Locale.US)
+            if (key != "mime" && key != "mimetype" && key != "type" && key != "content-type" && key != "contenttype") continue
+            val raw = part.substring(eq + 1)
+            val decoded = try {
+                URLDecoder.decode(raw, "UTF-8")
+            } catch (_: Throwable) {
+                raw
+            }
+            if (decoded.isNotBlank()) return decoded
         }
-        if (ct.startsWith("audio/")) return ResourceKind.AUDIO
-        if (ct.startsWith("image/")) return ResourceKind.IMAGE
+        return ""
+    }
+
+    fun kindFromMime(raw: String?): ResourceKind? {
+        val ct = raw?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (ct.isEmpty()) return null
+        if (isRejectedMime(ct)) return null
         return when {
-            ext == "m3u8" || ext == "mpd" || ext in videoExts -> ResourceKind.VIDEO
+            ct.startsWith("video/") -> ResourceKind.VIDEO
+            ct == "application/vnd.apple.mpegurl" || ct == "application/x-mpegurl" ||
+                ct == "audio/mpegurl" || ct == "audio/x-mpegurl" -> ResourceKind.VIDEO
+            ct == "application/dash+xml" -> ResourceKind.VIDEO
+            ct.startsWith("audio/") -> ResourceKind.AUDIO
+            ct.startsWith("image/") -> ResourceKind.IMAGE
+            ct == "application/zip" || ct == "application/pdf" || ct == "application/vnd.android.package-archive" -> ResourceKind.OTHER
+            else -> null
+        }
+    }
+
+    private fun isRejectedMime(raw: String): Boolean {
+        val ct = raw.substringBefore(';').trim().lowercase(Locale.US)
+        return ct.contains("html") || ct.contains("json") || ct.contains("javascript") ||
+            ct.contains("ecmascript") || ct.contains("css") || ct == "image/svg+xml"
+    }
+
+    fun kindFromQuery(url: String): ResourceKind? {
+        val mime = queryMimeOf(url)
+        if (mime.isNotBlank()) {
+            val kind = kindFromMime(mime)
+            if (kind != null) return kind
+        }
+        val q = MediaClassifier.queryOf(url).replace("&amp;", "&").lowercase(Locale.US)
+        if (q.isEmpty()) return null
+        for (part in q.split('&')) {
+            val eq = part.indexOf('=')
+            if (eq <= 0) continue
+            val key = part.substring(0, eq)
+            val value = part.substring(eq + 1)
+            if (key != "mime" && key != "mimetype" && key != "type" && key != "format") continue
+            if (value == "video" || value.startsWith("video%2f") || value.startsWith("video/")) return ResourceKind.VIDEO
+            if (value.startsWith("audio%2f") || value.startsWith("audio/")) return ResourceKind.AUDIO
+        }
+        return null
+    }
+
+    fun verifiedKind(declared: ResourceKind?, contentType: String?): ResourceKind? {
+        val ct = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (ct.isEmpty()) return declared
+        if (isRejectedMime(ct)) return null
+        val fromMime = kindFromMime(ct)
+        if (fromMime != null) {
+            if (fromMime == ResourceKind.IMAGE && declared != null && declared != ResourceKind.IMAGE) return null
+            return fromMime
+        }
+        return declared
+    }
+
+    private val iconWord = Regex("""(?:^|[/_.\-])(?:favicon|icon|icons|logo|logos|sprite|sprites|spacer|pixel|beacon|tracking|tracker)(?:[/_.\-]|$)""", RegexOption.IGNORE_CASE)
+    private val thumbWord = Regex("""(?:^|[/_.\-])(?:thumb|thumbs|thumbnail|thumbnails|avatar|avatars|emoji|emojis|hqdefault|mqdefault|sddefault|maxresdefault)(?:[/_.\-]|$)""", RegexOption.IGNORE_CASE)
+
+    fun isDroppedImageUrl(url: String): Boolean {
+        val path = MediaClassifier.pathOf(url).lowercase(Locale.US)
+        val ext = extensionOf(url)
+        if (ext == "svg" || ext == "ico") return true
+        if (iconWord.containsMatchIn(path)) return true
+        if (thumbWord.containsMatchIn(path)) return true
+        return false
+    }
+
+    fun isContentImage(url: String, width: Int, height: Int): Boolean {
+        if (!BrowserUrl.isHttp(url)) return false
+        if (isAdOrTracker(url)) return false
+        if (isDroppedImageUrl(url)) return false
+        if (width < 200 || height < 200) return false
+        val ext = extensionOf(url)
+        if (ext.isNotEmpty() && ext !in imageExts) return false
+        return true
+    }
+
+    fun isLikelyMediaRequest(url: String, accept: String?): Boolean {
+        if (!BrowserUrl.isHttp(url)) return false
+        if (MediaClassifier.isHlsSegment(url)) return false
+        val a = accept?.trim()?.lowercase(Locale.US).orEmpty()
+        if (a.startsWith("text/html") || a.startsWith("application/xhtml")) return false
+        if (a.startsWith("video/") || a.startsWith("audio/") || a.contains("mpegurl") || a.contains("dash+xml")) return true
+        if (kindFromQuery(url) != null) return true
+        if (MediaDetect.kindFor(url) != null) return true
+        val p = MediaClassifier.pathOf(url).lowercase(Locale.US)
+        if (p.contains("videoplayback") || p.contains("get_video") || p.contains("playlist") ||
+            p.contains("manifest") || p.contains("stream")) return true
+        return false
+    }
+
+    fun kindFor(url: String, mime: String? = null): ResourceKind? {
+        if (!BrowserUrl.isHttp(url)) return null
+        if (MediaClassifier.isHlsSegment(url)) return null
+        val rawMime = mime?.trim().orEmpty()
+        val fromMime = if (rawMime.isNotEmpty()) kindFromMime(rawMime) else null
+        if (rawMime.isNotEmpty() && fromMime == null && isRejectedMime(rawMime)) return null
+        if (fromMime != null) {
+            if (fromMime == ResourceKind.IMAGE && isDroppedImageUrl(url)) return null
+            return fromMime
+        }
+        val fromQuery = kindFromQuery(url)
+        if (fromQuery != null) {
+            if (fromQuery == ResourceKind.IMAGE && isDroppedImageUrl(url)) return null
+            return fromQuery
+        }
+        val ext = extensionOf(url)
+        val fromExt = when {
+            ext == "m3u8" || ext == "mpd" -> ResourceKind.VIDEO
+            ext in videoExts -> ResourceKind.VIDEO
             ext in audioExts -> ResourceKind.AUDIO
             ext in imageExts -> ResourceKind.IMAGE
             ext in otherExts -> ResourceKind.OTHER
             else -> null
-        }
+        } ?: return null
+        if (fromExt == ResourceKind.IMAGE && isDroppedImageUrl(url)) return null
+        return fromExt
     }
 
     fun originFor(url: String, fromScript: Boolean = false): ResourceOrigin = when {
@@ -189,7 +330,10 @@ object MediaDetect {
             val src = Regex("""\b(?:src|data-src|href)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                 .find(attrs)?.groupValues?.get(1)
             if (!src.isNullOrBlank()) {
-                val directKind = kindHint ?: kindFor(src)
+                val typeAttr = Regex("""\btype\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(attrs)?.groupValues?.get(1)
+                val typed = if (!typeAttr.isNullOrBlank()) kindFor(src, typeAttr) else null
+                val directKind = typed ?: kindHint ?: kindFor(src)
                 if (tag == "a") {
                     if (directKind != null && directKind != ResourceKind.OTHER) add(src, directKind)
                 } else {
@@ -202,11 +346,24 @@ object MediaDetect {
                 if (!poster.isNullOrBlank()) add(poster, ResourceKind.IMAGE)
             }
         }
-        val scriptExts = "m3u8|mpd|mp4|webm|m4v|mov|mkv|mp3|m4a|aac|ogg|opus|wav|flac"
+        val scriptExts = "m3u8|mpd|mp4|webm|m4v|mov|mkv|mp3|m4a|aac|ogg|opus|flac"
         val quoted = Regex("""["']([^"'\s]+\.(?:$scriptExts)(?:\?[^"'\s]*)?)["']""", RegexOption.IGNORE_CASE)
         quoted.findAll(html).forEach { m -> add(m.groupValues[1], null, true) }
-        val absolute = Regex("""https?://[^\s"'<>\\]+\.(?:$scriptExts)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
+        val absolute = Regex("""https?://[^\s"'<>\\]+\.(?:$scriptExts)(?:\?[^\s"'<>\\]*)?/?""", RegexOption.IGNORE_CASE)
         absolute.findAll(html).forEach { m -> add(m.value.trimEnd('.', ',', ')', ']'), null, true) }
+        val anyUrl = Regex("""https?://[^\s"'<>\\]+""", RegexOption.IGNORE_CASE)
+        var checked = 0
+        anyUrl.findAll(html).forEach { m ->
+            if (checked < 300 && out.size < cap) {
+                checked++
+                val raw = m.value.trimEnd('.', ',', ')', ']', ';', '}')
+                val lower = raw.lowercase(Locale.US)
+                if (lower.contains("mime=video") || lower.contains("mime=audio") || lower.contains("videoplayback")) {
+                    val k = kindFromQuery(raw) ?: kindFor(raw)
+                    if (k == ResourceKind.VIDEO || k == ResourceKind.AUDIO) add(raw, k, true)
+                }
+            }
+        }
         return out.values.toList()
     }
 

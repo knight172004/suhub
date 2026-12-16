@@ -42,7 +42,7 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
                 MediaDetector.onRequest(
                     host.appContext,
                     url,
-                    request.requestHeaders?.get("Accept"),
+                    header(request.requestHeaders, "Accept"),
                     pageUrl,
                     tab.title,
                     tab.isPrivate,
@@ -58,7 +58,7 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         }
         val rules = host.hostRules
         if (Prefs.isShieldOn(host.appContext, pageHost) && rules.isNotEmpty()) {
-            val accept = request.requestHeaders?.get("Accept")
+            val accept = header(request.requestHeaders, "Accept")
             if (Blocker.isBlocked(url, true, rules, request.isForMainFrame, accept)) {
                 if (tab != null) host.onBlockedRequest(tab)
                 return empty()
@@ -67,11 +67,19 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         return null
     }
 
+    private fun header(headers: Map<String, String>?, name: String): String? {
+        if (headers == null) return null
+        for ((k, v) in headers) {
+            if (k.equals(name, ignoreCase = true)) return v
+        }
+        return null
+    }
+
     private fun empty(): WebResourceResponse =
         WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
     private fun isImageRequest(request: WebResourceRequest, url: String): Boolean {
-        val accept = request.requestHeaders?.get("Accept")?.lowercase(Locale.US) ?: ""
+        val accept = header(request.requestHeaders, "Accept")?.lowercase(Locale.US) ?: ""
         if (accept.startsWith("image/")) return true
         val path = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
         return path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||

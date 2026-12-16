@@ -98,7 +98,7 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
             }
     }
     val groupSize = remember(visible) { visible.groupingBy { it.groupKey }.eachCount() }
-    val visibleIds = visible.map { it.id }.toSet()
+    val visibleIds = visible.filter { it.downloadable }.map { it.id }.toSet()
     val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selected }
 
     val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -270,7 +270,7 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = {
-                        val ordered = (visible + siteList).distinctBy { it.id }.filter { it.id in selected }
+                        val ordered = (visible + siteList).distinctBy { it.id }.filter { it.id in selected && it.downloadable }
                         if (ordered.isEmpty()) {
                             note = "Select at least one item"
                         } else {
@@ -370,7 +370,7 @@ private fun ResourceRow(
                 .padding(Tokens.Space12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = checked, onCheckedChange = onChecked)
+                Checkbox(checked = checked, onCheckedChange = onChecked, enabled = res.downloadable)
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = res.title,
@@ -380,6 +380,7 @@ private fun ResourceRow(
                     )
                     val facts = ArrayList<String>()
                     facts.add(res.kind.label)
+                    facts.add(if (res.downloadable) "Downloadable" else "Not downloadable")
                     if (res.format.isNotBlank()) facts.add(res.format)
                     if (res.resolution.isNotBlank()) facts.add(res.resolution)
                     if (res.durationSec > 0L) facts.add(Format.duration(res.durationSec))
@@ -403,9 +404,10 @@ private fun ResourceRow(
                     )
                 }
             }
-            if (res.refusal.isNotBlank()) {
+            val reason = res.refusal.ifBlank { res.drm }
+            if (reason.isNotBlank()) {
                 Spacer(Modifier.height(Tokens.Space4.dp))
-                Text(res.refusal, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                Text(reason, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 if (res.refusal == MediaDetect.REFUSE_AUTH || res.refusal == MediaDetect.REFUSE_EXPIRED) {
                     TextButton(onClick = onRetry) { Text("Refresh link") }
                 }
