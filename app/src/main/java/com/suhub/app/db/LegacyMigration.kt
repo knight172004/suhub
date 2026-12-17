@@ -138,9 +138,9 @@ class LegacyMigrator(private val dir: File, private val db: SuhubDatabase) {
                 db.kvDao().put(KvEntity(key = SuhubDb.KEY_PAUSED, value = if (legacy.paused) "1" else "0"))
                 val ok = QueueRepository(db).load() == legacy
                 if (!ok) throw IllegalStateException("queue import did not verify")
+                mark("queue", "ok")
             }
             file.delete()
-            mark("queue", "ok")
         } catch (_: Throwable) {
         }
     }
@@ -160,9 +160,9 @@ class LegacyMigrator(private val dir: File, private val db: SuhubDatabase) {
                 LegacyMigration.historyRows(legacy).forEach { row -> db.historyDao().insert(row) }
                 val ok = DownloadHistoryRepository(db).list() == legacy
                 if (!ok) throw IllegalStateException("history import did not verify")
+                mark("history", "ok")
             }
             file.delete()
-            mark("history", "ok")
         } catch (_: Throwable) {
         }
     }
@@ -189,9 +189,9 @@ class LegacyMigrator(private val dir: File, private val db: SuhubDatabase) {
                 if (items.isNotEmpty()) db.playlistDao().insertItems(items)
                 val ok = PlaylistRepository(db).load() == legacy
                 if (!ok) throw IllegalStateException("playlists import did not verify")
+                mark("playlists", "ok")
             }
             file.delete()
-            mark("playlists", "ok")
         } catch (_: Throwable) {
         }
     }
@@ -224,9 +224,9 @@ class LegacyMigrator(private val dir: File, private val db: SuhubDatabase) {
                     repo.sites() == sites &&
                     repo.session() == session
                 if (!ok) throw IllegalStateException("browser import did not verify")
+                mark("browser", "ok")
             }
             file.delete()
-            mark("browser", "ok")
         } catch (_: Throwable) {
         }
     }

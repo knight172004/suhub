@@ -117,7 +117,9 @@ fun BrowserScreen() {
     }
 
     BackHandler {
-        if (editing) {
+        if (controller.guardPrompt != null) {
+            controller.blockGuardPrompt(false)
+        } else if (editing) {
             editing = false
             focusManager.clearFocus()
         } else if (overlay.isNotEmpty()) {
@@ -127,11 +129,14 @@ fun BrowserScreen() {
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+        Column(
+            modifier = Modifier.fillMaxSize()
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -431,11 +436,18 @@ fun BrowserScreen() {
     }
 
     controller.guardPrompt?.let { prompt ->
-        GuardDialog(
-            prompt = prompt,
-            onOpenCurrent = { remember -> controller.allowGuardPrompt(openInCurrent = true, remember = remember) },
-            onOpenNewTab = { remember -> controller.allowGuardPrompt(openInCurrent = false, remember = remember) },
-            onBlock = { remember -> controller.blockGuardPrompt(remember) }
-        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            GuardDialog(
+                prompt = prompt,
+                onOpenCurrent = { remember -> controller.allowGuardPrompt(openInCurrent = true, remember = remember) },
+                onOpenNewTab = { remember -> controller.allowGuardPrompt(openInCurrent = false, remember = remember) },
+                onBlock = { remember -> controller.blockGuardPrompt(remember) }
+            )
+        }
     }
+}
 }

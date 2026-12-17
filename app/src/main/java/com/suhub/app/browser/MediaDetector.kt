@@ -20,8 +20,11 @@ import java.net.URL
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class DetectedResource(
     val id: String,
@@ -69,7 +72,9 @@ object MediaDetector {
     private const val MAX_REQUESTS_PER_SITE = 300
     private const val MAX_REQUESTS_TOTAL = 1200
     private const val MANIFEST_LIMIT = 400_000
-    private const val PROBE_TIMEOUT_MS = 10_000
+    private const val PROBE_CONNECT_MS = 6_000
+    private const val PROBE_READ_MS = 8_000
+    private const val MAX_PROBES = 150
 
     private val _resources = MutableStateFlow<List<DetectedResource>>(emptyList())
     val resources: StateFlow<List<DetectedResource>> = _resources
@@ -77,9 +82,27 @@ object MediaDetector {
     private val _requests = MutableStateFlow<List<RequestRecord>>(emptyList())
     val requests: StateFlow<List<RequestRecord>> = _requests
 
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = ThreadPoolExecutor(
+        2,
+        2,
+        30L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(48),
+        { r -> Thread(r, "suhub-media-probe").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()
+    )
     private val fetched: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val authByUrl = ConcurrentHashMap<String, String>()
+    private val probeCount = AtomicInteger(0)
+
+    private fun enqueue(key: String, block: () -> Unit) {
+        if (!fetched.add(key)) return
+        try {
+            worker.execute(block)
+        } catch (_: Throwable) {
+            fetched.remove(key)
+        }
+    }
 
     fun isEnabled(context: Context, host: String): Boolean =
         Prefs.browserDetect(context) && SitePerms.detect(context, host)
@@ -396,7 +419,7 @@ object MediaDetector {
         _requests.value = all
     }
 
-    private val verifyCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val verifyCount = AtomicInteger(0)
     private const val MAX_VERIFY = 120
 
     private class CandidateProbe(
@@ -422,16 +445,16 @@ object MediaDetector {
         resolution: String = "",
         authHeaders: String = ""
     ) {
-        if (!fetched.add("verify:" + url)) return
         if (verifyCount.incrementAndGet() > MAX_VERIFY) return
-        worker.execute {
+        enqueue("verify:" + url) {
+            if (probeCount.incrementAndGet() > MAX_PROBES) return@enqueue
             try {
                 val base = buildResource(app, url, pageUrl, pageTitle, hint ?: ResourceKind.VIDEO, origin, isPrivate, userAgent, authHeaders)
-                val probe = probeCandidate(base) ?: return@execute
+                val probe = probeCandidate(base) ?: return@enqueue
                 val declared = hint ?: probe.sniffKind
-                val kind = MediaDetect.verifiedKind(declared, probe.contentType) ?: probe.sniffKind ?: return@execute
-                if (kind != ResourceKind.VIDEO && kind != ResourceKind.AUDIO) return@execute
-                if (MediaDetect.isAdOrTracker(url)) return@execute
+                val kind = MediaDetect.verifiedKind(declared, probe.contentType) ?: probe.sniffKind ?: return@enqueue
+                if (kind != ResourceKind.VIDEO && kind != ResourceKind.AUDIO) return@enqueue
+                if (MediaDetect.isAdOrTracker(url)) return@enqueue
                 val format = when {
                     probe.manifestHls -> "HLS"
                     probe.manifestDash -> "DASH"
@@ -472,8 +495,8 @@ object MediaDetector {
         var conn: HttpURLConnection? = null
         return try {
             conn = URL(res.url).openConnection() as? HttpURLConnection ?: return null
-            conn.connectTimeout = PROBE_TIMEOUT_MS
-            conn.readTimeout = PROBE_TIMEOUT_MS
+            conn.connectTimeout = PROBE_CONNECT_MS
+            conn.readTimeout = PROBE_READ_MS
             conn.instanceFollowRedirects = true
             conn.requestMethod = "GET"
             conn.setRequestProperty("Range", "bytes=0-65535")
@@ -543,10 +566,10 @@ object MediaDetector {
     }
 
     private fun scheduleManifest(app: Context, res: DetectedResource) {
-        if (!fetched.add("manifest:" + res.url)) return
-        worker.execute {
+        enqueue("manifest:" + res.url) {
+            if (probeCount.incrementAndGet() > MAX_PROBES) return@enqueue
             try {
-                val probe = probeManifest(res) ?: return@execute
+                val probe = probeManifest(res) ?: return@enqueue
                 updateUrl(res.url) { old -> mergeManifest(old, probe) }
             } catch (_: Throwable) {
             }
@@ -559,8 +582,8 @@ object MediaDetector {
         var conn: HttpURLConnection? = null
         return try {
             conn = URL(res.url).openConnection() as? HttpURLConnection ?: return null
-            conn.connectTimeout = PROBE_TIMEOUT_MS
-            conn.readTimeout = PROBE_TIMEOUT_MS
+            conn.connectTimeout = PROBE_CONNECT_MS
+            conn.readTimeout = PROBE_READ_MS
             conn.instanceFollowRedirects = true
             conn.requestMethod = "GET"
             applyHeaders(conn, res)
@@ -646,15 +669,15 @@ object MediaDetector {
     private class HeadProbe(val sizeBytes: Long, val contentType: String)
 
     private fun scheduleHead(app: Context, res: DetectedResource) {
-        if (!fetched.add("head:" + res.url)) return
-        worker.execute {
+        enqueue("head:" + res.url) {
+            if (probeCount.incrementAndGet() > MAX_PROBES) return@enqueue
             try {
-                val probe = probeHead(res) ?: return@execute
+                val probe = probeHead(res) ?: return@enqueue
                 val ct = probe.contentType
                 val verified = if (ct.isNotBlank()) MediaDetect.verifiedKind(res.kind, ct) else res.kind
                 if (ct.isNotBlank() && verified == null) {
                     remove(res.id)
-                    return@execute
+                    return@enqueue
                 }
                 val kind = verified ?: res.kind
                 updateUrl(res.url) { old ->
@@ -673,8 +696,8 @@ object MediaDetector {
         var conn: HttpURLConnection? = null
         return try {
             conn = URL(res.url).openConnection() as? HttpURLConnection ?: return null
-            conn.connectTimeout = PROBE_TIMEOUT_MS
-            conn.readTimeout = PROBE_TIMEOUT_MS
+            conn.connectTimeout = PROBE_CONNECT_MS
+            conn.readTimeout = PROBE_READ_MS
             conn.instanceFollowRedirects = true
             conn.requestMethod = "HEAD"
             applyHeaders(conn, res)
@@ -744,6 +767,7 @@ object MediaDetector {
         fetched.clear()
         authByUrl.clear()
         verifyCount.set(0)
+        probeCount.set(0)
     }
 
     @Synchronized

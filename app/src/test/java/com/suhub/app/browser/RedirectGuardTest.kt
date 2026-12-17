@@ -192,6 +192,27 @@ class RedirectGuardTest {
     }
 
     @Test
+    fun siteBlockRuleBeatsTrustedFlowAndSuspiciousLoginPathIsNotTrusted() {
+        val blocked = RedirectGuard.decide(
+            req(to = "https://accounts.google.com/x", source = NavSource.SCRIPT_LOCATION, mode = GuardMode.ALLOW, rule = GuardRuleAction.BLOCK)
+        )
+        assertEquals(GuardVerdict.BLOCK, blocked.verdict)
+        val wrongRule = RedirectGuard.decide(
+            req(to = "https://evil.xyz/login", source = NavSource.HTTP_REDIRECT, mode = GuardMode.STRICT)
+        )
+        assertEquals(GuardVerdict.BLOCK, wrongRule.verdict)
+        assertFalse(RedirectGuard.isSameSite("https://notgoogle.com/x", "https://google.com/y"))
+    }
+
+    @Test
+    fun duplicatePopupReportsCollapseInsideWindow() {
+        assertTrue(RedirectGuard.GuardDedupe.duplicatePopup("https://a.com/x", 1000L, "https://a.com/x", 1500L))
+        assertFalse(RedirectGuard.GuardDedupe.duplicatePopup("https://a.com/x", 1000L, "https://a.com/x", 3000L))
+        assertFalse(RedirectGuard.GuardDedupe.duplicatePopup("https://a.com/x", 1000L, "https://a.com/y", 1500L))
+        assertFalse(RedirectGuard.GuardDedupe.duplicatePopup("", 0L, "https://a.com/x", 1500L))
+    }
+
+    @Test
     fun trustedFlowMatching() {
         assertTrue(RedirectGuard.isTrustedFlow("https://accounts.google.com/ServiceLogin"))
         assertTrue(RedirectGuard.isTrustedFlow("https://mybank.com/login?next=/"))

@@ -210,6 +210,10 @@ object MediaDetect {
         if (MediaClassifier.isHlsSegment(url)) return false
         val a = accept?.trim()?.lowercase(Locale.US).orEmpty()
         if (a.startsWith("text/html") || a.startsWith("application/xhtml")) return false
+        if (a.startsWith("image/") || a.startsWith("font/") || a.startsWith("text/css") ||
+            a.startsWith("text/javascript") || a.startsWith("application/javascript") ||
+            a.startsWith("application/json") || a.startsWith("text/plain")
+        ) return false
         if (a.startsWith("video/") || a.startsWith("audio/") || a.contains("mpegurl") || a.contains("dash+xml")) return true
         if (kindFromQuery(url) != null) return true
         if (MediaDetect.kindFor(url) != null) return true

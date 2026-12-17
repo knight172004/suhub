@@ -17,7 +17,7 @@ interface FieldCrypto {
 
 /** Uses the Keystore-backed Vault directly, one Keystore round trip per value. */
 object VaultFieldCrypto : FieldCrypto {
-    override fun seal(plain: String): String = Vault.seal(plain) ?: plain
+    override fun seal(plain: String): String = Vault.seal(plain) ?: throw IllegalStateException("Vault is unavailable")
     override fun open(stored: String): String? = Vault.unseal(stored)
 }
 
@@ -32,36 +32,37 @@ class EnvelopeCrypto(context: Context) : FieldCrypto {
     private fun loadOrCreateKey(): SecretKey {
         val stored = prefs.getString(KEY_DATA, null)
         if (!stored.isNullOrEmpty()) {
+            // Never replace a stored key that cannot be opened: rotating it would make every
+            // sealed row unreadable. Fail until the keystore opens it again.
+            val opened = Vault.unseal(stored) ?: throw IllegalStateException("Field key is unreadable")
             val raw = try {
-                Base64.getDecoder().decode(Vault.unseal(stored) ?: "")
+                Base64.getDecoder().decode(opened)
             } catch (_: Throwable) {
                 ByteArray(0)
             }
-            if (raw.size == 32) return SecretKeySpec(raw, "AES")
+            if (raw.size != 32) throw IllegalStateException("Field key is invalid")
+            return SecretKeySpec(raw, "AES")
         }
         val bytes = ByteArray(32)
         SecureRandom().nextBytes(bytes)
         val encoded = Base64.getEncoder().encodeToString(bytes)
+        val wrapped = Vault.seal(encoded) ?: throw IllegalStateException("Vault is unavailable")
         try {
-            prefs.edit().putString(KEY_DATA, Vault.seal(encoded) ?: encoded).apply()
+            prefs.edit().putString(KEY_DATA, wrapped).apply()
         } catch (_: Throwable) {
         }
         return SecretKeySpec(bytes, "AES")
     }
 
     override fun seal(plain: String): String {
-        return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            val iv = cipher.iv
-            val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            val combined = ByteArray(iv.size + encrypted.size)
-            System.arraycopy(iv, 0, combined, 0, iv.size)
-            System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
-            MAGIC + Base64.getEncoder().encodeToString(combined)
-        } catch (_: Throwable) {
-            plain
-        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(iv.size + encrypted.size)
+        System.arraycopy(iv, 0, combined, 0, iv.size)
+        System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
+        return MAGIC + Base64.getEncoder().encodeToString(combined)
     }
 
     override fun open(stored: String): String? {

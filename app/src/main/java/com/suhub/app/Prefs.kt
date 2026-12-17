@@ -136,7 +136,11 @@ object Prefs {
 
     fun setDownloadTree(context: Context, uri: String) {
         val clean = uri.trim()
-        val stored = if (clean.isEmpty()) "" else (Vault.seal(clean) ?: clean)
+        if (clean.isEmpty()) {
+            store(context).edit().putString(KEY_DOWNLOAD_TREE, "").apply()
+            return
+        }
+        val stored = Vault.seal(clean) ?: return
         store(context).edit().putString(KEY_DOWNLOAD_TREE, stored).apply()
     }
 

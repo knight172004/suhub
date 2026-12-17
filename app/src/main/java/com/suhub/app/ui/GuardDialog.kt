@@ -1,5 +1,6 @@
 package com.suhub.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -7,9 +8,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.Tokens
@@ -42,64 +47,87 @@ fun GuardDialog(
         prompt.automatic -> "Automatic redirect"
         else -> "Open link?"
     }
-    val automaticLine = when {
-        isPopup && prompt.automatic -> "This pop-up was opened automatically by the page."
-        isPopup -> "This site wants to open a pop-up."
-        prompt.automatic -> "This redirect happened automatically."
-        else -> "This link was triggered by the page."
-    }
-    AlertDialog(
-        onDismissRequest = { onBlock(remember) },
-        title = { Text(title, fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+    Surface(
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(topStart = Tokens.Radius16.dp, topEnd = Tokens.Radius16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Tokens.Space12.dp, vertical = Tokens.Space8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                Spacer(Modifier.width(Tokens.Space8.dp))
                 Text(
-                    text = automaticLine,
+                    text = prompt.originalHost.ifBlank { "unknown" } + " → " + prompt.destHost.ifBlank { "unknown" },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.height(Tokens.Space12.dp))
-                Text("From: " + prompt.originalHost.ifBlank { "unknown" }, fontSize = 14.sp)
-                Spacer(Modifier.height(Tokens.Space4.dp))
-                Text("To: " + prompt.destHost.ifBlank { "unknown" }, fontSize = 14.sp)
-                Spacer(Modifier.height(Tokens.Space4.dp))
                 TextButton(
                     onClick = { expanded = !expanded },
-                    contentPadding = PaddingValues(horizontal = 0.dp)
+                    contentPadding = PaddingValues(horizontal = Tokens.Space4.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp)
                 ) {
-                    Text(if (expanded) "Hide full URL" else "Show full URL", fontSize = 13.sp)
-                }
-                if (expanded) {
-                    Text(
-                        text = prompt.destUrl,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = Tokens.Space8.dp)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(checked = remember, onCheckedChange = { remember = it })
-                    Text("Remember my choice", fontSize = 14.sp)
+                    Text(if (expanded) "Hide URL" else "URL", fontSize = 11.sp)
                 }
             }
-        },
-        confirmButton = {
-            Row {
-                TextButton(onClick = { onOpenNewTab(remember) }) { Text("Open in New Tab") }
+            if (expanded) {
+                Text(
+                    text = prompt.destUrl,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = Tokens.Space4.dp)
+                )
             }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = { onOpenCurrent(remember) }) { Text("Open in Current Tab") }
-                TextButton(onClick = { onBlock(remember) }) {
-                    Text(if (isPopup) "Block Pop-up" else "Block Redirect")
-                }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { remember = !remember },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked = remember,
+                    onCheckedChange = { remember = it },
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(Tokens.Space4.dp))
+                Text("Remember my choice", fontSize = 12.sp, maxLines = 1)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = { onOpenCurrent(remember) },
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                ) { Text("Open in Current Tab", fontSize = 11.sp, maxLines = 1) }
+                TextButton(
+                    onClick = { onOpenNewTab(remember) },
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                ) { Text("Open in New Tab", fontSize = 11.sp, maxLines = 1) }
+                TextButton(
+                    onClick = { onBlock(remember) },
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                ) { Text(if (isPopup) "Block Pop-up" else "Block Redirect", fontSize = 11.sp, maxLines = 1) }
             }
         }
-    )
+    }
 }

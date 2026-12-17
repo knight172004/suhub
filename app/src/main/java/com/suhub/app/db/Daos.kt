@@ -106,7 +106,7 @@ interface BrowserDao {
     @Query("DELETE FROM browser_sites")
     suspend fun clearSites()
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSites(rows: List<SiteEntity>)
 
     @Query("SELECT COUNT(*) FROM browser_sites")
@@ -118,7 +118,7 @@ interface BrowserDao {
     @Query("DELETE FROM session_tabs")
     suspend fun clearSession()
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(rows: List<SessionTabEntity>)
 
     @Query("SELECT COUNT(*) FROM session_tabs")
@@ -139,10 +139,10 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_items")
     suspend fun clearItems()
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylists(rows: List<PlaylistEntity>)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertItems(rows: List<PlaylistItemEntity>)
 
     @Query("SELECT COUNT(*) FROM playlists")

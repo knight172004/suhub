@@ -55,6 +55,8 @@ fun Task.toEntity(position: Int): QueueTaskEntity = QueueTaskEntity(
     finishedAt = finishedAt
 )
 
+private fun String?.cleanNull(): String? = if (this == null || this.isEmpty() || this == "null") null else this
+
 fun QueueTaskEntity.toTask(): Task? {
     val plainUrl = openField(url)
     if (id.isEmpty() || plainUrl.isEmpty()) return null
@@ -72,15 +74,15 @@ fun QueueTaskEntity.toTask(): Task? {
         id = id,
         url = plainUrl,
         mode = safeMode,
-        formatId = formatId,
+        formatId = formatId.cleanNull(),
         title = openField(title),
         playlistIndex = playlistIndex,
         status = safeStatus,
         progress = progress.coerceIn(0f, 1f),
         speed = speed,
         eta = eta,
-        error = error?.ifEmpty { null },
-        fileUri = fileUri?.ifEmpty { null },
+        error = error.cleanNull(),
+        fileUri = fileUri.cleanNull(),
         fileName = openField(fileName),
         sizeBytes = sizeBytes,
         referer = openField(referer),
@@ -89,8 +91,8 @@ fun QueueTaskEntity.toTask(): Task? {
         cookieHost = cookieHost,
         authHeaders = openField(authHeaders),
         direct = direct,
-        fallbackUrl = fallbackUrl?.ifEmpty { null },
-        audioContainer = audioContainer.ifBlank { "mp3" },
+        fallbackUrl = fallbackUrl.cleanNull(),
+        audioContainer = if (audioContainer.isBlank() || audioContainer == "null") "mp3" else audioContainer,
         quality = quality,
         sourceHash = sourceHash,
         checksum = checksum,

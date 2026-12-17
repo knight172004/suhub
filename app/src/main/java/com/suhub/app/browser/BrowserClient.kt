@@ -16,6 +16,7 @@ interface BrowserHost {
     fun pageUrlOf(tab: BrowserTab): String
     fun setPageUrl(tab: BrowserTab, url: String)
     fun guardNavigation(tab: BrowserTab, toUrl: String, hasGesture: Boolean): Boolean
+    fun guardPromptOpen(): Boolean
     fun onPageStartedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onVisited(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
@@ -100,6 +101,7 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         val url = request?.url?.toString() ?: return false
         val tab = activeTab
+        if (tab != null && host.guardPromptOpen()) return true
         val gesture = request?.hasGesture() == true
         if (url.startsWith("javascript:", ignoreCase = true)) {
             if (tab != null && host.guardNavigation(tab, url, gesture)) return true

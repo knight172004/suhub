@@ -20,8 +20,10 @@ object Queue {
         if (appContext != null) return
         val app = context.applicationContext
         appContext = app
-        _state.value = QueueStore.load(app).requeueRunning()
-        persist()
+        val loaded = QueueStore.load(app)
+        _state.value = loaded.requeueRunning()
+        // An empty load after a crypto/DB failure must not overwrite the sealed rows with nothing.
+        if (loaded.tasks.isNotEmpty() || loaded.paused) persist()
     }
 
     private fun persist() {

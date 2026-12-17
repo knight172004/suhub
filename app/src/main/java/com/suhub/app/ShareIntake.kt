@@ -3,6 +3,7 @@ package com.suhub.app
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.os.StatFs
 import android.webkit.MimeTypeMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,11 +73,20 @@ object ShareIntake {
         ""
     }
 
-    fun displayName(context: Context, uri: Uri): String? = try {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+    fun displayName(context: Context, uri: Uri): String? = queryColumn(context, uri, OpenableColumns.DISPLAY_NAME)
+
+    fun sizeOf(context: Context, uri: Uri): Long = try {
+        val raw = queryColumn(context, uri, OpenableColumns.SIZE)
+        raw?.toLongOrNull() ?: -1L
+    } catch (_: Throwable) {
+        -1L
+    }
+
+    private fun queryColumn(context: Context, uri: Uri, column: String): String? = try {
+        context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) cursor.getString(index) else null
+                val index = cursor.getColumnIndex(column)
+                if (index >= 0 && !cursor.isNull(index)) cursor.getString(index) else null
             } else {
                 null
             }
@@ -84,6 +94,10 @@ object ShareIntake {
     } catch (_: Throwable) {
         null
     }
+
+    /** The shared file is copied once to app storage and once to its destination, so both fit. */
+    fun fitsForCopy(sizeBytes: Long, freeBytes: Long, margin: Long = 4L * 1024L * 1024L): Boolean =
+        sizeBytes <= 0L || freeBytes > sizeBytes * 2L + margin
 
     /** First [max] bytes of a shared text stream read as UTF-8. */
     fun readTextHead(context: Context, uri: Uri, max: Int = MAX_TEXT_FILE): String {
@@ -112,6 +126,13 @@ object ShareFiles {
 
     fun copyIn(context: Context, uri: Uri, rawName: String?, mime: String): Saved? {
         val app = context.applicationContext
+        val incoming = ShareIntake.sizeOf(app, uri)
+        val free = try {
+            StatFs(app.filesDir.absolutePath).availableBytes
+        } catch (_: Throwable) {
+            -1L
+        }
+        if (free >= 0L && incoming > 0L && !ShareIntake.fitsForCopy(incoming, free)) return null
         val extFromMime = try {
             MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
         } catch (_: Throwable) {

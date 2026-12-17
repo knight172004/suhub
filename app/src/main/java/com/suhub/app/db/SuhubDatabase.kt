@@ -80,7 +80,10 @@ object SuhubDb {
             } catch (_: Throwable) {
             }
             try {
-                app.deleteDatabase(NAME)
+                val dbFile = app.getDatabasePath(NAME)
+                if (dbFile.exists()) {
+                    dbFile.renameTo(java.io.File(dbFile.parentFile, NAME + ".broken-" + System.currentTimeMillis()))
+                }
             } catch (_: Throwable) {
             }
             builder(app)

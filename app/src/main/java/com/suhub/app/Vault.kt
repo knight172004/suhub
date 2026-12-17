@@ -101,8 +101,9 @@ object Vault {
         }
     }
 
-    /** Writes sealed text, or plain text if the keystore is unavailable so no data is lost. */
+    /** Writes sealed text only; fails instead of silently storing private data in plaintext. */
     fun writeText(file: File, text: String) {
-        file.writeText(seal(text) ?: text, Charsets.UTF_8)
+        val sealed = seal(text) ?: throw java.io.IOException("Vault is unavailable")
+        file.writeText(sealed, Charsets.UTF_8)
     }
 }

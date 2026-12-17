@@ -27,22 +27,37 @@ object BrowserScripts {
     } catch (e) {}
     return '';
   }
+  var __suhubSeen = {};
+  var __suhubSeenCount = 0;
+  function __suhubFirst(u) {
+    try {
+      if (__suhubSeen[u]) return false;
+      __suhubSeen[u] = 1;
+      __suhubSeenCount++;
+      if (__suhubSeenCount > 800) {
+        __suhubSeen = {};
+        __suhubSeenCount = 1;
+        __suhubSeen[u] = 1;
+      }
+      return true;
+    } catch (e) { return true; }
+  }
   function report(u) {
     try {
       var s = mediaUrl(u);
-      if (s) SuhubBridge.media(s);
+      if (s && __suhubFirst(s)) SuhubBridge.media(s);
     } catch (e) {}
   }
   function reportRaw(u) {
     try {
       var s = absolutize(u);
-      if (s) SuhubBridge.media(s);
+      if (s && __suhubFirst(s)) SuhubBridge.media(s);
     } catch (e) {}
   }
   function reportTyped(u, kind, mime) {
     try {
       var s = absolutize(u);
-      if (!s) return;
+      if (!s || !__suhubFirst('t:' + s)) return;
       SuhubBridge.meta(JSON.stringify({ t: document.title || '', m: [{ u: s, k: kind || '', mt: mime || '', d: 0, w: 0, h: 0 }] }));
     } catch (e) {}
   }
@@ -230,9 +245,6 @@ object BrowserScripts {
       } catch (e) {}
     }, 2500);
   } catch (e) {}
-  try {
-    window.open = function() { return null; };
-  } catch (e) {}
 """
 
     private const val SHIELD_EXTRA = """
@@ -244,7 +256,7 @@ object BrowserScripts {
     window.__adblockDetected = false;
     window.blockAdBlock = false;
   } catch (e) {}
-  function applyCosmetic() {
+  function __suhubHideAds(withText) {
     try {
       if (!document.getElementById('suhub-cosmetic')) {
         var style = document.createElement('style');
@@ -252,14 +264,14 @@ object BrowserScripts {
         style.textContent = 'ins.adsbygoogle,[id*="google_ads"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="adservice"],.ads,.ad-banner,.banner-ad,.advert,.advertisement,.sponsored-ad,.sponsored-content,.sticky-ad,.sticky-banner,.sticky-bottom-ad,.adsbygoogle,[class*="ad-container"],[class*="ad-slot"],[class*="ad-wrapper"],[class*="ad-unit"],[id*="ad-container"],[id*="ad-slot"],[id*="ad-wrapper"],[class*="anti-adblock"],[class*="adblock-overlay"],[id*="adblock-overlay"]{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;}';
         (document.head || document.documentElement).appendChild(style);
       }
-      var kill = function() {
-        var selectors = '.ads,.adsbygoogle,.ad-banner,.banner-ad,.sticky-ad,.sticky-banner,[id^="google_ads"],[id*="ad-banner"],[class*="ad-banner"],[class*="advert"],[class*="sponsored"],[id*="adblock"],[class*="adblock"],[class*="anti-ad"],[id*="anti-ad"],[class*="popup-ad"],[class*="adsense"]';
-        try {
-          var nodes = document.querySelectorAll(selectors);
-          for (var i = 0; i < nodes.length; i++) {
-            nodes[i].style.setProperty('display', 'none', 'important');
-          }
-        } catch (e) {}
+      var selectors = '.ads,.adsbygoogle,.ad-banner,.banner-ad,.sticky-ad,.sticky-banner,[id^="google_ads"],[id*="ad-banner"],[class*="ad-banner"],[class*="advert"],[class*="sponsored"],[id*="adblock"],[class*="adblock"],[class*="anti-ad"],[id*="anti-ad"],[class*="popup-ad"],[class*="adsense"]';
+      try {
+        var nodes = document.querySelectorAll(selectors);
+        for (var i = 0; i < nodes.length; i++) {
+          nodes[i].style.setProperty('display', 'none', 'important');
+        }
+      } catch (e) {}
+      if (withText) {
         var all = document.querySelectorAll('div,section,aside,p');
         for (var j = 0; j < all.length && j < 1500; j++) {
           var el = all[j];
@@ -277,15 +289,20 @@ object BrowserScripts {
             }
           }
         }
-      };
-      kill();
-      setTimeout(kill, 1200);
-      setTimeout(kill, 3500);
+      }
     } catch (e) {}
   }
-  applyCosmetic();
   try {
-    var shieldObs = new MutationObserver(function() { applyCosmetic(); });
+    __suhubHideAds(true);
+    setTimeout(function() { __suhubHideAds(true); }, 1200);
+    setTimeout(function() { __suhubHideAds(true); }, 3500);
+    var __suhubShieldTimer = 0;
+    var shieldObs = new MutationObserver(function() {
+      try {
+        if (__suhubShieldTimer) return;
+        __suhubShieldTimer = setTimeout(function() { __suhubShieldTimer = 0; __suhubHideAds(false); }, 300);
+      } catch (e) {}
+    });
     shieldObs.observe(document.documentElement || document, { childList: true, subtree: true });
   } catch (e) {}
 """
@@ -366,7 +383,36 @@ object BrowserScripts {
 
     private const val GUARD_HOOK = """
   var __suhubGestureAt = 0;
-  function __suhubMark(e) {
+  var __suhubLastTap = '';
+  var __suhubLastTapAt = 0;
+  var __suhubLastPopup = '';
+  var __suhubLastPopupAt = 0;
+  function __suhubReportTap(h) {
+    try {
+      var now = Date.now();
+      var s = String(h || '');
+      if (!s) return;
+      if (s === __suhubLastTap && now - __suhubLastTapAt < 400) return;
+      __suhubLastTap = s;
+      __suhubLastTapAt = now;
+      SuhubBridge.tap(s);
+    } catch (e) {}
+  }
+  function __suhubReportPopup(u, gesture) {
+    try {
+      var now = Date.now();
+      var target = String(u || '');
+      if (!target || target.length > 2048) return;
+      if (target === __suhubLastPopup && now - __suhubLastPopupAt < 1200) return;
+      __suhubLastPopup = target;
+      __suhubLastPopupAt = now;
+      SuhubBridge.popup(target, gesture ? '1' : '0');
+    } catch (e) {}
+  }
+  function __suhubGesture(e) {
+    try { __suhubGestureAt = Date.now(); } catch (e0) {}
+  }
+  function __suhubClick(e) {
     try {
       __suhubGestureAt = Date.now();
       var t = e && e.target;
@@ -374,19 +420,19 @@ object BrowserScripts {
       if (!a) return;
       var h = a.href || a.getAttribute('href') || '';
       if (!h) return;
-      try { SuhubBridge.tap(String(h)); } catch (e1) {}
+      __suhubReportTap(String(h));
       var tg = (a.getAttribute('target') || '').toLowerCase();
       if (tg === '_blank' && /^https?:/i.test(String(h))) {
-        try { SuhubBridge.popup(String(h), '1'); } catch (e2) {}
+        __suhubReportPopup(String(h), true);
         if (e.preventDefault) e.preventDefault();
         if (e.stopPropagation) e.stopPropagation();
       }
     } catch (e3) {}
   }
   try {
-    document.addEventListener('touchstart', __suhubMark, true);
-    document.addEventListener('pointerdown', __suhubMark, true);
-    document.addEventListener('click', __suhubMark, true);
+    document.addEventListener('touchstart', __suhubGesture, true);
+    document.addEventListener('pointerdown', __suhubGesture, true);
+    document.addEventListener('click', __suhubClick, true);
   } catch (e) {}
   try {
     window.open = function(u) {
@@ -396,7 +442,7 @@ object BrowserScripts {
         else if (u && u.href) target = u.href;
         if (target) target = new URL(target, location.href).href;
         if (target && /^https?:/i.test(target)) {
-          SuhubBridge.popup(target, (Date.now() - __suhubGestureAt) < 1200 ? '1' : '0');
+          __suhubReportPopup(target, (Date.now() - __suhubGestureAt) < 1200);
         }
       } catch (e) {}
       return null;
@@ -405,6 +451,7 @@ object BrowserScripts {
   try {
     var guardMode = __GUARD_MODE__;
     if (guardMode !== 'ALLOW') {
+      var __suhubMetaTimer = 0;
       var killMeta = function() {
         try {
           var metas = document.querySelectorAll('meta[http-equiv]');
@@ -415,7 +462,7 @@ object BrowserScripts {
             var content = m.getAttribute('content') || '';
             var idx = content.toLowerCase().indexOf('url=');
             if (idx < 0) continue;
-            var raw = content.substring(idx + 4).replace(/^['"]|['"]$/g, '').trim();
+            var raw = content.substring(idx + 4).replace(/^['"]|['"]${'$'}/g, '').trim();
             var target = '';
             try { target = new URL(raw, location.href).href; } catch (e) { continue; }
             if (!target || !/^https?:/i.test(target)) continue;
@@ -427,11 +474,40 @@ object BrowserScripts {
           }
         } catch (e) {}
       };
+      var scheduleMeta = function() {
+        try {
+          if (__suhubMetaTimer) return;
+          __suhubMetaTimer = setTimeout(function() { __suhubMetaTimer = 0; killMeta(); }, 250);
+        } catch (e) {}
+      };
       killMeta();
       try { setTimeout(killMeta, 1200); } catch (e) {}
       try {
-        var guardObs = new MutationObserver(function() { killMeta(); });
-        guardObs.observe(document.documentElement || document, { childList: true, subtree: true });
+        var guardObs = new MutationObserver(function(mutations) {
+          try {
+            for (var i = 0; i < mutations.length; i++) {
+              var mu = mutations[i];
+              if (mu.type === 'childList' && mu.addedNodes && mu.addedNodes.length) {
+                for (var j = 0; j < mu.addedNodes.length; j++) {
+                  var n = mu.addedNodes[j];
+                  if (n && n.nodeType === 1 && (n.tagName === 'META' || (n.querySelector && n.querySelector('meta[http-equiv]')))) {
+                    scheduleMeta();
+                    return;
+                  }
+                }
+              } else if (mu.type === 'attributes' && mu.target && mu.target.tagName === 'META') {
+                scheduleMeta();
+                return;
+              }
+            }
+          } catch (e) {}
+        });
+        guardObs.observe(document.documentElement || document, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['http-equiv', 'content']
+        });
       } catch (e) {}
     }
   } catch (e) {}

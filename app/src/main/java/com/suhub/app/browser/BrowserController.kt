@@ -44,6 +44,8 @@ private class PendingNav(val url: String, val source: NavSource, val time: Long)
 private class TabGuard {
     var lastTapUrl: String = ""
     var lastTapAt: Long = 0L
+    var lastPopupUrl: String = ""
+    var lastPopupAt: Long = 0L
     val pending = ArrayList<PendingNav>()
     val chain = ArrayDeque<ChainHop>()
 }
@@ -70,6 +72,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     var readerPage by mutableStateOf<ReaderPage?>(null)
     var guardPrompt by mutableStateOf<GuardPrompt?>(null)
     private val guardStates = HashMap<String, TabGuard>()
+    private val tempViews = HashSet<WebView>()
     private val backGuard = BackGuard()
     private var container: FrameLayout? = null
     private var attached = false
@@ -126,6 +129,8 @@ class BrowserController(private val context: Context) : BrowserHost {
         if (disposed) return
         saveSession()
         disposed = true
+        tempViews.toList().forEach { destroyTempView(it) }
+        tempViews.clear()
         views.values.toList().forEach { destroyView(it) }
         views.clear()
         pageUrls.clear()
@@ -217,18 +222,24 @@ class BrowserController(private val context: Context) : BrowserHost {
                 if (resultMsg == null) return false
                 val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
                 val temp = WebView(app)
+                tempViews.add(temp)
                 var handled = false
+                var destroyed = false
+                lateinit var timeout: Runnable
+                fun destroyTemp() {
+                    if (destroyed) return
+                    destroyed = true
+                    try {
+                        main.removeCallbacks(timeout)
+                    } catch (_: Throwable) {
+                    }
+                    destroyTempView(temp)
+                }
                 fun capture(url: String?) {
                     if (handled || url.isNullOrBlank() || !BrowserUrl.isHttp(url)) return
                     handled = true
                     onMain { handlePopupRequest(tab, url, isUserGesture) }
-                    main.post {
-                        try {
-                            temp.stopLoading()
-                            temp.destroy()
-                        } catch (_: Throwable) {
-                        }
-                    }
+                    destroyTemp()
                 }
                 temp.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
@@ -243,16 +254,11 @@ class BrowserController(private val context: Context) : BrowserHost {
                 }
                 transport.webView = temp
                 resultMsg.sendToTarget()
-                main.postDelayed({
-                    if (!handled) {
-                        handled = true
-                        try {
-                            temp.stopLoading()
-                            temp.destroy()
-                        } catch (_: Throwable) {
-                        }
-                    }
-                }, 2500L)
+                timeout = Runnable {
+                    if (!handled) handled = true
+                    destroyTemp()
+                }
+                main.postDelayed(timeout, 2500L)
                 return true
             }
 
@@ -400,7 +406,20 @@ class BrowserController(private val context: Context) : BrowserHost {
         return NavSource.HTTP_REDIRECT
     }
 
+    override fun guardPromptOpen(): Boolean = guardPrompt != null
+
+    private fun destroyTempView(web: WebView) {
+        tempViews.remove(web)
+        try {
+            web.stopLoading()
+            web.removeAllViews()
+            web.destroy()
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun guardNavigation(tab: BrowserTab, toUrl: String, hasGesture: Boolean): Boolean {
+        if (guardPrompt != null) return true
         val from = pageUrls[tab.id] ?: tab.url ?: ""
         val state = guardState(tab)
         val now = System.currentTimeMillis()
@@ -474,6 +493,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     private fun handleMetaRefresh(tab: BrowserTab, url: String) {
+        if (guardPrompt != null) return
         val from = pageUrls[tab.id] ?: tab.url ?: ""
         val now = System.currentTimeMillis()
         val state = guardState(tab)
@@ -517,9 +537,13 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     private fun handlePopupRequest(tab: BrowserTab, url: String, userGesture: Boolean) {
+        if (guardPrompt != null) return
         val from = pageUrls[tab.id] ?: tab.url ?: ""
         val now = System.currentTimeMillis()
         val state = guardState(tab)
+        if (RedirectGuard.GuardDedupe.duplicatePopup(state.lastPopupUrl, state.lastPopupAt, url, now)) return
+        state.lastPopupUrl = url
+        state.lastPopupAt = now
         val rule = GuardRules.decision(app, BrowserUrl.hostOf(from), GuardKind.POPUP, now)
         val request = GuardRequest(
             fromUrl = from,

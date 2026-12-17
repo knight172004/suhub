@@ -6,6 +6,12 @@ import org.json.JSONObject
 /** Pure JSON encode/decode for the persisted queue (testable on the JVM with org.json). */
 object QueueCodec {
 
+    private fun nullable(o: JSONObject, key: String): String? {
+        if (o.isNull(key)) return null
+        val value = o.optString(key, "")
+        return if (value.isEmpty() || value == "null") null else value
+    }
+
     fun encode(state: QueueState): String {
         val root = JSONObject()
         root.put("paused", state.paused)
@@ -68,9 +74,9 @@ object QueueCodec {
                 } catch (_: Throwable) {
                     TaskStatus.QUEUED
                 }
-                val formatId = if (o.isNull("formatId")) null else o.optString("formatId", "").ifEmpty { null }
-                val error = if (o.isNull("error")) null else o.optString("error", "").ifEmpty { null }
-                val fileUri = if (o.isNull("fileUri")) null else o.optString("fileUri", "").ifEmpty { null }
+                val formatId = nullable(o, "formatId")
+                val error = nullable(o, "error")
+                val fileUri = nullable(o, "fileUri")
                 tasks.add(
                     Task(
                         id = id,
@@ -93,8 +99,8 @@ object QueueCodec {
                         cookieHost = o.optString("cookieHost", ""),
                         authHeaders = o.optString("authHeaders", ""),
                         direct = o.optBoolean("direct", false),
-                        fallbackUrl = if (o.isNull("fallbackUrl")) null else o.optString("fallbackUrl", "").ifEmpty { null },
-                        audioContainer = o.optString("audioContainer", "mp3").ifBlank { "mp3" },
+                        fallbackUrl = nullable(o, "fallbackUrl"),
+                        audioContainer = o.optString("audioContainer", "mp3").let { if (it.isBlank() || it == "null") "mp3" else it },
                         quality = o.optString("quality", ""),
                         sourceHash = o.optString("sourceHash", ""),
                         checksum = o.optString("checksum", ""),

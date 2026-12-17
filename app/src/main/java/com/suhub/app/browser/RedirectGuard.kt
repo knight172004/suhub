@@ -135,6 +135,14 @@ object RedirectGuard {
         return if (slash >= 0) body.substring(slash) else "/"
     }
 
+    /** Consecutive identical pop-up reports (anchor click + window.open + WebView) are one request. */
+    object GuardDedupe {
+        const val POPUP_WINDOW_MS = 900L
+
+        fun duplicatePopup(lastUrl: String, lastAt: Long, url: String, now: Long, windowMs: Long = POPUP_WINDOW_MS): Boolean =
+            lastUrl == url && lastAt > 0L && now >= lastAt && now - lastAt <= windowMs
+    }
+
     fun isSuspiciousHost(host: String, blockedHosts: Set<String>): Boolean {
         val h = host.lowercase(Locale.US).trimEnd('.')
         if (h.isEmpty()) return true
@@ -169,14 +177,16 @@ object RedirectGuard {
         }
         if (!BrowserUrl.isHttp(req.toUrl)) return base.copy(reason = "not http")
 
+        if (req.rule == GuardRuleAction.BLOCK) return base.copy(GuardVerdict.BLOCK, reason = "site rule blocks")
+        if (req.rule == GuardRuleAction.ALLOW) return base.copy(reason = "site rule allows")
+
         val sameSite = isSameSite(req.fromUrl, req.toUrl)
         if (req.kind == GuardKind.REDIRECT) {
             if (sameSite) return base.copy(reason = "same site")
-            if (isTrustedFlow(req.toUrl)) return base.copy(reason = "login or payment")
+            if (isTrustedFlow(req.toUrl) && !isSuspiciousHost(destHost, req.blockedHosts)) {
+                return base.copy(reason = "login or payment")
+            }
         }
-
-        if (req.rule == GuardRuleAction.BLOCK) return base.copy(GuardVerdict.BLOCK, reason = "site rule blocks")
-        if (req.rule == GuardRuleAction.ALLOW) return base.copy(reason = "site rule allows")
 
         if (req.kind == GuardKind.POPUP) {
             if (req.mode == GuardMode.ALLOW) return base.copy(reason = "mode allows")
