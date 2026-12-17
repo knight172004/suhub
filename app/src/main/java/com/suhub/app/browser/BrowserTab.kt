@@ -21,6 +21,9 @@ class BrowserTab(
     var blockedPopups by mutableStateOf(0)
     var media by mutableStateOf<List<MediaItem>>(emptyList())
     var showHome by mutableStateOf(false)
+    /** Per-tab back/forward history (URLs) used for restore and for history beyond the WebView list. */
+    val history: MutableList<String> = ArrayList()
+    var historyIndex: Int = -1
 
     val isStart: Boolean get() = url == null
 }

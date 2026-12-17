@@ -82,9 +82,8 @@ import com.suhub.app.browser.MediaItem
 import kotlinx.coroutines.delay
 
 @Composable
-fun BrowserScreen() {
+fun BrowserScreen(controller: BrowserController) {
     val context = LocalContext.current
-    val controller = remember { BrowserController(context) }
     val focusManager = LocalFocusManager.current
     var address by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
@@ -101,10 +100,6 @@ fun BrowserScreen() {
         }
     }
 
-    DisposableEffect(controller) {
-        onDispose { controller.dispose() }
-    }
-
     LaunchedEffect(controller.notice) {
         if (controller.notice != null) {
             delay(2200)
@@ -119,7 +114,7 @@ fun BrowserScreen() {
     BackHandler {
         if (controller.pickerOn) {
             controller.cancelElementPicker()
-        } else if (controller.guardPrompt != null) {
+        } else if (controller.guardPromptForActive() != null) {
             controller.blockGuardPrompt(false)
         } else if (editing) {
             editing = false
@@ -468,7 +463,7 @@ fun BrowserScreen() {
         }
     }
 
-    controller.guardPrompt?.let { prompt ->
+    controller.guardPromptForActive()?.let { prompt ->
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)

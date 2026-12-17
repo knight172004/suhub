@@ -95,6 +95,29 @@ object MediaDetector {
     private val authByUrl = ConcurrentHashMap<String, String>()
     private val probeCount = AtomicInteger(0)
 
+    /** Cookies for a media URL gathered from CookieManager for the exact host, its parents and the page host. */
+    private fun cookieJarFor(url: String, pageUrl: String): Pair<String, String> {
+        val host = BrowserUrl.hostOf(url)
+        if (host.isEmpty()) return "" to ""
+        val parts = ArrayList<String>()
+        try {
+            val cm = CookieManager.getInstance()
+            parts.add(cm.getCookie(url).orEmpty())
+            for (h in HeaderScope.lookupHosts(host)) {
+                if (h == host) continue
+                parts.add(cm.getCookie("https://" + h + "/").orEmpty())
+            }
+            val pageHost = BrowserUrl.hostOf(pageUrl)
+            if (pageHost.isNotEmpty() && HeaderScope.hostMatches(pageHost, url)) {
+                parts.add(cm.getCookie(pageUrl).orEmpty())
+                if (!pageUrl.startsWith("http")) parts.add(cm.getCookie("https://" + pageHost + "/").orEmpty())
+            }
+        } catch (_: Throwable) {
+        }
+        val merged = HeaderScope.mergeCookies(parts)
+        return if (merged.isBlank()) "" to "" else merged to host
+    }
+
     private fun enqueue(key: String, block: () -> Unit) {
         if (!fetched.add(key)) return
         try {
@@ -319,11 +342,8 @@ object MediaDetector {
         userAgent: String,
         authHeaders: String = ""
     ): DetectedResource {
-        val cookie = if (isPrivate) "" else try {
-            CookieManager.getInstance().getCookie(url).orEmpty()
-        } catch (_: Throwable) {
-            ""
-        }
+        val jar = if (isPrivate) "" to "" else cookieJarFor(url, pageUrl)
+        val cookie = jar.first
         val auth = if (isPrivate) "" else authHeaders.ifBlank { authByUrl[url].orEmpty() }
         val fileName = MediaClassifier.nameOf(url)
         val title = if (pageTitle.isBlank()) fileName else pageTitle.trim() + " · " + fileName
@@ -341,7 +361,7 @@ object MediaDetector {
             referer = pageUrl,
             userAgent = userAgent,
             cookie = cookie,
-            cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(url) else "",
+            cookieHost = if (cookie.isNotBlank()) jar.second else "",
             authHeaders = auth,
             refusal = MediaDetect.refusalFor(url),
             addedAt = System.currentTimeMillis()
@@ -720,13 +740,10 @@ object MediaDetector {
     private fun applyHeaders(conn: HttpURLConnection, res: DetectedResource) {
         conn.setRequestProperty("User-Agent", res.userAgent.ifBlank { PreviewReader.USER_AGENT })
         if (res.referer.isNotBlank()) conn.setRequestProperty("Referer", res.referer)
-        val live = try {
-            CookieManager.getInstance().getCookie(res.url).orEmpty()
-        } catch (_: Throwable) {
-            ""
-        }
-        val cookie = live.ifBlank { res.cookie }
-        val scoped = HeaderScope.cookieFor(res.cookieHost, res.url, cookie)
+        val jar = cookieJarFor(res.url, res.pageUrl)
+        val cookie = jar.first.ifBlank { res.cookie }
+        val host = jar.second.ifBlank { res.cookieHost }
+        val scoped = HeaderScope.cookieFor(host, res.url, cookie)
         if (scoped.isNotBlank()) conn.setRequestProperty("Cookie", scoped)
         val auth = res.authHeaders.ifBlank { authByUrl[res.url].orEmpty() }
         MediaAuth.headersFor(auth, res.url).forEach { (name, value) -> conn.setRequestProperty(name, value) }
@@ -735,15 +752,12 @@ object MediaDetector {
     /** Re-reads a refused link with the page's current cookies after the page was reloaded. */
     fun refreshResource(context: Context, id: String) {
         val res = _resources.value.firstOrNull { it.id == id } ?: return
-        val live = try {
-            CookieManager.getInstance().getCookie(res.url).orEmpty()
-        } catch (_: Throwable) {
-            ""
-        }
+        val jar = cookieJarFor(res.url, res.pageUrl)
         val freshAuth = authByUrl[res.url].orEmpty()
         val keepDrm = res.drm.isNotBlank()
         val fresh = res.copy(
-            cookie = live.ifBlank { res.cookie },
+            cookie = jar.first.ifBlank { res.cookie },
+            cookieHost = jar.second.ifBlank { res.cookieHost },
             authHeaders = freshAuth.ifBlank { res.authHeaders },
             refusal = if (keepDrm) res.drm else "",
             drm = res.drm
@@ -758,6 +772,60 @@ object MediaDetector {
         } else {
             scheduleHead(app, fresh)
         }
+    }
+
+    /** Fresh URL, cookies and auth headers from the live page session, used on retry and before download. */
+    data class FreshSession(
+        val url: String,
+        val cookie: String,
+        val cookieHost: String,
+        val authHeaders: String,
+        val referer: String,
+        val userAgent: String
+    )
+
+    fun refreshSessionFor(
+        url: String,
+        pageUrl: String,
+        cookie: String,
+        cookieHost: String,
+        authHeaders: String,
+        userAgent: String
+    ): FreshSession {
+        val res = _resources.value.firstOrNull { it.url == url }
+            ?: _resources.value.firstOrNull {
+                it.referer == pageUrl && it.groupKey.isNotBlank() &&
+                    it.groupKey == MediaDetect.groupKey(url) && it.downloadable
+            }
+        val target = res?.url?.takeIf { BrowserUrl.isHttp(it) } ?: url
+        val page = res?.pageUrl?.ifBlank { pageUrl } ?: pageUrl
+        val jar = cookieJarFor(target, page)
+        val oldCookieOk = HeaderScope.cookieFor(cookieHost, target, cookie).isNotBlank()
+        val finalCookie = when {
+            jar.first.isNotBlank() -> jar.first
+            oldCookieOk -> cookie
+            else -> ""
+        }
+        val finalHost = when {
+            jar.first.isNotBlank() -> jar.second
+            finalCookie.isNotBlank() -> cookieHost
+            else -> ""
+        }
+        val liveAuth = authByUrl[target].orEmpty()
+        val oldAuthOk = MediaAuth.headersFor(authHeaders, target).isNotEmpty()
+        val finalAuth = when {
+            liveAuth.isNotBlank() -> liveAuth
+            oldAuthOk -> authHeaders
+            else -> ""
+        }
+        return FreshSession(
+            url = target,
+            cookie = finalCookie,
+            cookieHost = finalHost,
+            authHeaders = finalAuth,
+            referer = page.ifBlank { pageUrl },
+            userAgent = res?.userAgent?.takeIf { it.isNotBlank() } ?: userAgent
+        )
     }
 
     @Synchronized
@@ -824,6 +892,10 @@ object MediaDetector {
                     quality = if (chosen.height > 0) chosen.height.toString() + "p" else r.resolution
                 }
             }
+            val jar = cookieJarFor(url, r.pageUrl.ifBlank { r.referer })
+            val taskCookie = jar.first.ifBlank { r.cookie }
+            val taskCookieHost = if (jar.first.isNotBlank()) jar.second else r.cookieHost
+            val taskAuth = authByUrl[url].orEmpty().ifBlank { r.authHeaders }
             val stream = MediaDetect.isManifest(url) || r.origin == ResourceOrigin.HLS || r.origin == ResourceOrigin.DASH
             val ext = MediaDetect.extensionOf(url)
             val rawName = when {
@@ -861,9 +933,9 @@ object MediaDetector {
                     sizeBytes = r.sizeBytes,
                     referer = r.referer.ifBlank { r.pageUrl },
                     userAgent = r.userAgent,
-                    cookie = r.cookie,
-                    cookieHost = r.cookieHost,
-                    authHeaders = r.authHeaders,
+                    cookie = taskCookie,
+                    cookieHost = taskCookieHost,
+                    authHeaders = taskAuth,
                     direct = !stream,
                     quality = quality,
                     createdAt = now

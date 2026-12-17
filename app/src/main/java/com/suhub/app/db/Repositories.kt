@@ -6,7 +6,9 @@ import com.suhub.app.Playlist
 import com.suhub.app.QueueState
 import com.suhub.app.Task
 import com.suhub.app.browser.BookmarkEntry
+import com.suhub.app.browser.BrowserSession
 import com.suhub.app.browser.BrowserStore
+import com.suhub.app.browser.SessionCodec
 import com.suhub.app.browser.BrowserUrl
 import com.suhub.app.browser.HistoryEntry
 import com.suhub.app.browser.SessionTab
@@ -111,29 +113,33 @@ class BrowserRepository(private val db: SuhubDatabase) {
         db.browserDao().deleteBookmark(keyHash(url))
     }
 
-    suspend fun session(): List<SessionTab> {
+    suspend fun sessionMeta(): String? = db.kvDao().get(KEY_SESSION)
+
+    suspend fun session(): BrowserSession {
         val out = ArrayList<SessionTab>()
         for (row in db.browserDao().session()) {
             val url = openField(row.url)
             if (!BrowserUrl.isHttp(url)) continue
-            out.add(SessionTab(url, openField(row.title)))
+            out.add(SessionTab(url, openField(row.title), listOf(url), 0))
             if (out.size >= BrowserStore.MAX_TABS) break
         }
-        return out
+        return BrowserSession(out, 0)
     }
 
-    suspend fun saveSession(tabs: List<SessionTab>) {
-        val rows = tabs.filter { BrowserUrl.isHttp(it.url) }.take(BrowserStore.MAX_TABS)
-            .mapIndexed { index, tab ->
-                SessionTabEntity(
-                    position = index,
-                    url = sealField(tab.url),
-                    title = sealField(tab.title)
-                )
-            }
+    suspend fun saveSession(session: BrowserSession) {
+        val tabs = session.tabs.filter { BrowserUrl.isHttp(it.url) }.take(BrowserStore.MAX_TABS)
+        val rows = tabs.mapIndexed { index, tab ->
+            SessionTabEntity(
+                position = index,
+                url = sealField(tab.url),
+                title = sealField(tab.title)
+            )
+        }
+        val selected = session.selected.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
         db.withTransaction {
             db.browserDao().clearSession()
             if (rows.isNotEmpty()) db.browserDao().insertSession(rows)
+            db.kvDao().put(KvEntity(KEY_SESSION, SessionCodec.encode(BrowserSession(tabs, selected))))
         }
     }
 
@@ -161,6 +167,7 @@ class BrowserRepository(private val db: SuhubDatabase) {
 
     private companion object {
         const val MAX_SITES = 200
+        const val KEY_SESSION = "browser_session_v2"
     }
 }
 

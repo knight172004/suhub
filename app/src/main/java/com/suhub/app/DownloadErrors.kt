@@ -5,8 +5,7 @@ import java.util.Locale
 
 /** Maps a real failed download to one of the specific media statuses the UI shows. */
 object DownloadErrors {
-    private val authCode = Regex("""\b(?:http(?:\s+error)?\s*)?(401|403)\b""", RegexOption.IGNORE_CASE)
-    private val expiredCode = Regex("""\b(?:http(?:\s+error)?\s*)?(404|410)\b""", RegexOption.IGNORE_CASE)
+    private val codeRe = Regex("""\b(?:http(?:\s+error)?\s*)?(401|403|404|410)\b""", RegexOption.IGNORE_CASE)
 
     fun message(raw: String?, timedOut: Boolean = false): String {
         if (timedOut) return "Connection timed out"
@@ -19,10 +18,27 @@ object DownloadErrors {
         if (text.isEmpty()) return "Download failed"
         val lower = text.lowercase(Locale.US)
         if (lower.contains("timed out") || lower.contains("timeout")) return "Connection timed out"
-        if (authCode.containsMatchIn(text) || lower.contains("unauthorized") || lower.contains("forbidden")) {
-            return MediaDetect.REFUSE_AUTH
+        val code = codeRe.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val authWords = lower.contains("unauthorized") || lower.contains("login") ||
+            lower.contains("sign in") || lower.contains("authentication") ||
+            lower.contains("credentials")
+        val expiredWords = lower.contains("token expired") || lower.contains("expired token") ||
+            lower.contains("expired url") || lower.contains("link expired") ||
+            lower.contains("session expired") || lower.contains("signature expired")
+        if (expiredWords) return MediaDetect.REFUSE_EXPIRED
+        if (code == 401) return MediaDetect.REFUSE_AUTH
+        if (code == 403) {
+            val hotlink = lower.contains("hotlink") || lower.contains("referer") ||
+                lower.contains("referrer") || lower.contains("signed") || lower.contains("expired")
+            return if (authWords || !hotlink) MediaDetect.REFUSE_AUTH else MediaDetect.REFUSE_ACCESS
         }
-        if (expiredCode.containsMatchIn(text) || lower.contains("not found") || lower.contains("gone")) {
+        if (code == 404 || code == 410) return MediaDetect.REFUSE_EXPIRED
+        if (lower.contains("unauthorized")) return MediaDetect.REFUSE_AUTH
+        if (lower.contains("forbidden")) {
+            val hotlink = lower.contains("hotlink") || lower.contains("referer") || lower.contains("referrer")
+            return if (authWords || !hotlink) MediaDetect.REFUSE_AUTH else MediaDetect.REFUSE_ACCESS
+        }
+        if (lower.contains("not found") || lower.contains("gone")) {
             return MediaDetect.REFUSE_EXPIRED
         }
         if (lower.contains("widevine") || lower.contains("fairplay") || lower.contains("playready") ||

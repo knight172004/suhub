@@ -141,6 +141,20 @@ fun AdBlockerDashboard(controller: BrowserController?, onClose: () -> Unit) {
                             )
                             Spacer(Modifier.height(Tokens.Space8.dp))
                             InfoLine("Rules loaded", snap.counts.network.toString() + " network · " + snap.counts.cosmetic.toString() + " cosmetic")
+                            val b = snap.counts.breakdown
+                            InfoLine("Network rules active", b.networkRules.toString())
+                            InfoLine("Exceptions active", b.exceptionRules.toString())
+                            InfoLine("Generichide active", b.generichideRules.toString())
+                            InfoLine("Redirect responses", b.redirectRules.toString())
+                            InfoLine("Rules removed by \$badfilter", b.badfilterRemoved.toString())
+                            InfoLine("Cosmetic selectors", b.cosmeticSelectors.toString())
+                            InfoLine("Procedural selectors mapped", b.cosmeticProcedural.toString())
+                            InfoLine("Style rules active", b.cosmeticStyles.toString())
+                            InfoLine("Cosmetic rules skipped", b.cosmeticSkipped.toString())
+                            InfoLine("Scriptlets active", b.scriptletsActive.toString())
+                            InfoLine("Scriptlets skipped", b.scriptletsSkipped.toString())
+                            InfoLine("CSP rules skipped", b.cspSkipped.toString())
+                            InfoLine("Other options skipped", b.unsupportedSkipped.toString())
                             InfoLine("Requests blocked", snap.stats.total.toString())
                             InfoLine("Last list update", formatWhen(snap.lists.map { it.lastUpdate }.maxOrNull() ?: 0L))
                             Spacer(Modifier.height(Tokens.Space8.dp))
@@ -184,6 +198,38 @@ fun AdBlockerDashboard(controller: BrowserController?, onClose: () -> Unit) {
                                 Spacer(Modifier.height(Tokens.Space4.dp))
                                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             }
+                        }
+                    }
+                    Spacer(Modifier.height(Tokens.Space16.dp))
+                    Text("Not applied and why", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(Tokens.Space8.dp))
+                    Card(
+                        shape = RoundedCornerShape(Tokens.Radius16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(Tokens.Space12.dp)) {
+                            val b = snap.counts.breakdown
+                            Text(
+                                "Procedural selectors that need page text, XPath or style matching: " + b.cosmeticSkipped + " skipped.",
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                "Scriptlets outside the built-in set: " + b.scriptletsSkipped + " skipped as no-op.",
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                "\$csp response headers: " + b.cspSkipped + " skipped, Android WebView cannot add response headers to page loads.",
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                "Other network options: " + b.unsupportedSkipped + " skipped.",
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                "\$badfilter lines that disabled a matching rule: " + b.badfilterRemoved + ".",
+                                fontSize = 12.sp
+                            )
                         }
                     }
                     Spacer(Modifier.height(Tokens.Space16.dp))
@@ -463,6 +509,7 @@ fun AdBlockerCard() {
             InfoLine("Protection", if (snap.protectionOn) "Active" else "Off")
             InfoLine("Lists", snap.lists.count { it.enabled }.toString() + " of " + snap.lists.size + " enabled")
             InfoLine("Rules loaded", snap.counts.network.toString() + " network · " + snap.counts.cosmetic.toString() + " cosmetic")
+            InfoLine("Scriptlets / skipped", snap.counts.breakdown.scriptletsActive.toString() + " active · " + snap.counts.skipped.toString() + " skipped")
             InfoLine("Requests blocked", snap.stats.total.toString())
         }
         Spacer(Modifier.height(Tokens.Space8.dp))

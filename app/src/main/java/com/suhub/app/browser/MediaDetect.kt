@@ -39,6 +39,7 @@ data class ManifestInfo(
 object MediaDetect {
     const val REFUSE_DRM = "DRM protected: Suhub identifies it and never bypasses it."
     const val REFUSE_AUTH = "Login required: sign in on the page, then refresh."
+    const val REFUSE_ACCESS = "Access denied: the link may be expired or need the page session. Refresh the page and try again."
     const val REFUSE_EXPIRED = "Session expired: refresh the page and play it again."
     const val REFUSE_MANIFEST = "Unavailable manifest: the site did not return a readable playlist."
     const val REFUSE_NOT_STREAM = REFUSE_MANIFEST
@@ -602,6 +603,7 @@ object MediaDetect {
     fun statusLabel(refusal: String, drm: String): String = when {
         refusal == REFUSE_AUTH -> "Login required"
         refusal == REFUSE_EXPIRED -> "Session expired"
+        refusal == REFUSE_ACCESS -> "Access denied"
         refusal == REFUSE_MANIFEST || refusal == REFUSE_NOT_STREAM -> "Unavailable manifest"
         refusal == REFUSE_UNSUPPORTED -> "Unsupported stream"
         drm.isNotBlank() || refusal.contains("DRM", ignoreCase = true) -> "DRM protected"

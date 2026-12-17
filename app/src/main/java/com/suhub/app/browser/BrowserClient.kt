@@ -15,12 +15,12 @@ interface BrowserHost {
     fun pageUrlOf(tab: BrowserTab): String
     fun setPageUrl(tab: BrowserTab, url: String)
     fun guardNavigation(tab: BrowserTab, toUrl: String, hasGesture: Boolean): Boolean
-    fun guardPromptOpen(): Boolean
+    fun guardPromptOpen(tab: BrowserTab): Boolean
     fun onPageStartedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onVisited(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onBlockedRequest(tab: BrowserTab)
-    fun blockAd(tab: BrowserTab?, url: String, pageUrl: String, isMainFrame: Boolean, accept: String?): Boolean
+    fun blockAd(tab: BrowserTab?, url: String, pageUrl: String, isMainFrame: Boolean, accept: String?): AdBlocker.AdBlockHit?
     fun onMediaFound(tab: BrowserTab, item: MediaItem, pageUrl: String)
     fun injectPageScripts(web: WebView, tab: BrowserTab)
     fun fileLink(tab: BrowserTab, url: String, userAgent: String, disposition: String?, mime: String?, length: Long)
@@ -59,8 +59,9 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
             return empty()
         }
         val accept = header(request.requestHeaders, "Accept")
-        if (host.blockAd(tab, url, pageUrl, request.isForMainFrame, accept)) {
-            return empty()
+        val hit = host.blockAd(tab, url, pageUrl, request.isForMainFrame, accept)
+        if (hit != null) {
+            return neutral(hit.redirect)
         }
         return null
     }
@@ -75,6 +76,20 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
 
     private fun empty(): WebResourceResponse =
         WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+    private fun neutral(resource: RedirectResource?): WebResourceResponse {
+        return when (resource) {
+            RedirectResource.GIF_1X1 ->
+                WebResourceResponse("image/gif", null, ByteArrayInputStream(GIF_1X1))
+            RedirectResource.EMPTY_SCRIPT ->
+                WebResourceResponse("application/javascript", null, ByteArrayInputStream(ByteArray(0)))
+            RedirectResource.EMPTY_STYLESHEET ->
+                WebResourceResponse("text/css", null, ByteArrayInputStream(ByteArray(0)))
+            RedirectResource.EMPTY_TEXT ->
+                WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            null -> empty()
+        }
+    }
 
     private fun isImageRequest(request: WebResourceRequest, url: String): Boolean {
         val accept = header(request.requestHeaders, "Accept")?.lowercase(Locale.US) ?: ""
@@ -97,7 +112,7 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         val url = request?.url?.toString() ?: return false
         val tab = activeTab
-        if (tab != null && host.guardPromptOpen()) return true
+        if (tab != null && host.guardPromptOpen(tab)) return true
         val gesture = request?.hasGesture() == true
         if (url.startsWith("javascript:", ignoreCase = true)) {
             if (tab != null && host.guardNavigation(tab, url, gesture)) return true
@@ -139,5 +154,12 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         val tab = activeTab ?: return
         if (url != null && BrowserUrl.isHttp(url)) host.setPageUrl(tab, url)
         host.onVisited(tab, url ?: "", view?.canGoBack() ?: false, view?.canGoForward() ?: false)
+    }
+
+    companion object {
+        private val GIF_1X1: ByteArray by lazy {
+            val hex = "47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b"
+            ByteArray(hex.length / 2) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        }
     }
 }

@@ -193,7 +193,45 @@ class DownloadService : Service() {
             }
     }
 
-    private suspend fun downloadOne(task: Task) {
+    private fun refreshTask(original: Task): Task {
+        if (original.referer.isBlank()) return original
+        val fresh = try {
+            com.suhub.app.browser.MediaDetector.refreshSessionFor(
+                original.url,
+                original.referer,
+                original.cookie,
+                original.cookieHost,
+                original.authHeaders,
+                original.userAgent
+            )
+        } catch (_: Throwable) {
+            return original
+        }
+        val updated = original.copy(
+            url = fresh.url,
+            cookie = fresh.cookie,
+            cookieHost = fresh.cookieHost,
+            authHeaders = fresh.authHeaders,
+            referer = fresh.referer.ifBlank { original.referer },
+            userAgent = fresh.userAgent.ifBlank { original.userAgent }
+        )
+        if (updated != original) {
+            Queue.update(original.id) {
+                it.copy(
+                    url = updated.url,
+                    cookie = updated.cookie,
+                    cookieHost = updated.cookieHost,
+                    authHeaders = updated.authHeaders,
+                    referer = updated.referer,
+                    userAgent = updated.userAgent
+                )
+            }
+        }
+        return updated
+    }
+
+    private suspend fun downloadOne(incoming: Task) {
+        val task = refreshTask(incoming)
         val tempDir = File(Files.tempRoot(this), task.id)
         try {
             tempDir.deleteRecursively()
@@ -241,12 +279,8 @@ class DownloadService : Service() {
             val fragments = Prefs.fragments(this)
             if (fragments > 1) request.addOption("--concurrent-fragments", fragments.toString())
             SpeedLimit.ytdlpArg(Prefs.speedLimitKbps(this))?.let { request.addOption("--limit-rate", it) }
-            request.addOption("--user-agent", task.userAgent.ifBlank { PreviewReader.USER_AGENT })
-            if (task.referer.isNotBlank()) request.addOption("--referer", task.referer)
-            val pageCookie = HeaderScope.cookieFor(task.cookieHost, task.url, task.cookie)
-            if (pageCookie.isNotBlank()) request.addOption("--add-header", "Cookie: " + pageCookie)
-            MediaAuth.headersFor(task.authHeaders, task.url).forEach { (name, value) ->
-                request.addOption("--add-header", name + ": " + value)
+            for ((option, value) in DownloadHeaders.ytdlpArgs(task)) {
+                request.addOption(option, value)
             }
 
             val templateQuality = task.quality.ifBlank {

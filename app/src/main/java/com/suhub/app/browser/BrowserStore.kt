@@ -13,8 +13,6 @@ data class BookmarkEntry(val url: String, val title: String, val time: Long)
 
 data class FrequentSite(val host: String, val url: String, val title: String, val count: Int)
 
-data class SessionTab(val url: String, val title: String)
-
 /** History, bookmarks, visited sites and the tab session, stored as rows in the Room database. */
 object BrowserStore {
     const val MAX_HISTORY = 1000
@@ -87,10 +85,14 @@ object BrowserStore {
 
     fun removeBookmark(context: Context, url: String) = write(context) { it.removeBookmark(url) }
 
-    fun session(context: Context): List<SessionTab> =
-        read(context, emptyList<SessionTab>()) { it.session() }
+    fun session(context: Context): BrowserSession =
+        read(context, BrowserSession()) { repo ->
+            val saved = repo.sessionMeta()
+            if (saved.isNullOrBlank()) repo.session() else SessionCodec.decode(saved)
+        }
 
-    fun saveSession(context: Context, tabs: List<SessionTab>) = write(context) { it.saveSession(tabs) }
+    fun saveSession(context: Context, session: BrowserSession) =
+        write(context) { it.saveSession(session) }
 
     fun sites(context: Context): List<String> =
         read(context, emptyList<String>()) { it.sites() }

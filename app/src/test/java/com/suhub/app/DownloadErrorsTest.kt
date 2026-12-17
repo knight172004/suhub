@@ -8,8 +8,11 @@ class DownloadErrorsTest {
 
     @Test
     fun mapsRealFailuresToSpecificStatuses() {
-        assertEquals(MediaDetect.REFUSE_AUTH, DownloadErrors.message("ERROR: HTTP Error 403: Forbidden"))
         assertEquals(MediaDetect.REFUSE_AUTH, DownloadErrors.message("HTTP 401"))
+        assertEquals(MediaDetect.REFUSE_AUTH, DownloadErrors.message("ERROR: HTTP Error 403: Forbidden"))
+        assertEquals(MediaDetect.REFUSE_AUTH, DownloadErrors.message("ERROR: 403 login required"))
+        assertEquals(MediaDetect.REFUSE_ACCESS, DownloadErrors.message("ERROR: HTTP Error 403: Forbidden hotlink"))
+        assertEquals(MediaDetect.REFUSE_EXPIRED, DownloadErrors.message("ERROR: token expired"))
         assertEquals(MediaDetect.REFUSE_EXPIRED, DownloadErrors.message("ERROR: HTTP Error 404: Not Found"))
         assertEquals(MediaDetect.REFUSE_EXPIRED, DownloadErrors.message("HTTP 410"))
         assertEquals(MediaDetect.REFUSE_MANIFEST, DownloadErrors.message("ERROR: Failed to parse manifest"))

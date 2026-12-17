@@ -70,6 +70,10 @@ private data class PlayRequest(
 @Composable
 fun SuhubRoot() {
     val context = LocalContext.current
+    val browserController = remember { com.suhub.app.browser.BrowserController(context) }
+    androidx.compose.runtime.DisposableEffect(browserController) {
+        onDispose { browserController.dispose() }
+    }
     var light by remember { mutableStateOf(Prefs.lightTheme(context)) }
     val locked by AppLock.locked.collectAsState()
     var tabIndex by rememberSaveable { mutableStateOf(0) }
@@ -149,7 +153,7 @@ fun SuhubRoot() {
                             onPlay = playNow,
                             onOpenBrowser = { tabIndex = 2 }
                         )
-                        2 -> BrowserScreen()
+                        2 -> BrowserScreen(browserController)
                         3 -> LibraryScreen(
                             onPlay = playNow,
                             onGoHome = { tabIndex = 0 },

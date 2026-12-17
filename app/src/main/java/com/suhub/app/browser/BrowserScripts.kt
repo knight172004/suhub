@@ -515,11 +515,210 @@ object BrowserScripts {
   } catch (e) {}
 """
 
+    private const val SCRIPTLETS = """function(list) {
+    try {
+      if (!list || !list.length) return;
+      var valOf = function(v) {
+        var s = String(v == null ? '' : v).trim();
+        var low = s.toLowerCase();
+        if (low === 'true') return true;
+        if (low === 'false') return false;
+        if (low === 'null') return null;
+        if (low === 'undefined') return undefined;
+        if (low === 'noopfunc') return function() {};
+        if (low === 'noopasync') return function() { return Promise.resolve(); };
+        if (low === 'emptystr') return '';
+        if (low === 'emptyarr') return [];
+        if (low === 'emptyobj') return {};
+        if (s !== '' && s.indexOf(' ') < 0 && isFinite(Number(s))) return Number(s);
+        return s;
+      };
+      var chainOf = function(path) {
+        var keys = String(path || '').replace(/^window\./, '').split('.').filter(function(k) { return k.length > 0; });
+        if (!keys.length) return null;
+        var owner = window;
+        for (var i = 0; i < keys.length - 1; i++) {
+          var k = keys[i];
+          if (owner[k] == null || (typeof owner[k] !== 'object' && typeof owner[k] !== 'function')) {
+            try { owner[k] = {}; } catch (e) { return null; }
+          }
+          owner = owner[k];
+        }
+        return { owner: owner, prop: keys[keys.length - 1] };
+      };
+      var run = function(call) {
+        try {
+          var name = String(call[0] || '').toLowerCase();
+          var a = [];
+          for (var i = 1; i < call.length; i++) a.push(String(call[i]));
+          if (name === 'set-constant' || name === 'set') {
+            var c = chainOf(a[0]);
+            if (!c) return;
+            var v = valOf(a[1]);
+            try {
+              Object.defineProperty(c.owner, c.prop, {
+                configurable: false,
+                enumerable: true,
+                get: function() { return v; },
+                set: function() {}
+              });
+            } catch (e) {}
+          } else if (name === 'abort-on-property-read' || name === 'aopr') {
+            var r = chainOf(a[0]);
+            if (!r) return;
+            try {
+              Object.defineProperty(r.owner, r.prop, {
+                configurable: false,
+                get: function() { throw new Error('aborted'); },
+                set: function() {}
+              });
+            } catch (e) {}
+          } else if (name === 'abort-on-property-write' || name === 'aopw') {
+            var w = chainOf(a[0]);
+            if (!w) return;
+            try {
+              Object.defineProperty(w.owner, w.prop, {
+                configurable: false,
+                get: function() { return undefined; },
+                set: function() { throw new Error('aborted'); }
+              });
+            } catch (e) {}
+          } else if (name === 'prevent-settimeout' || name === 'prevent-setinterval') {
+            var key = name === 'prevent-settimeout' ? 'setTimeout' : 'setInterval';
+            var orig = window[key];
+            if (typeof orig !== 'function') return;
+            var needle = a[0] || '';
+            var minDelay = a.length > 1 ? Number(a[1]) : 0;
+            if (!isFinite(minDelay)) minDelay = 0;
+            window[key] = function(fn, delay) {
+              try {
+                var text = typeof fn === 'function' ? String(fn) : String(fn || '');
+                var d = Number(delay) || 0;
+                var match = !needle || text.indexOf(needle) >= 0;
+                if (match && d >= minDelay) return 0;
+              } catch (e) {}
+              return orig.apply(window, arguments);
+            };
+          } else if (name === 'noeval') {
+            try {
+              window.eval = function() { throw new Error('eval blocked'); };
+            } catch (e) {}
+            try {
+              if (window.Function) {
+                window.Function = function() { throw new Error('Function blocked'); };
+              }
+            } catch (e) {}
+          } else if (name === 'prevent-fetch') {
+            if (typeof window.fetch !== 'function') return;
+            var origFetch = window.fetch;
+            var pat = a[0] || '';
+            window.fetch = function(input) {
+              try {
+                var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                if (!pat || String(u).indexOf(pat) >= 0) {
+                  if (typeof Response === 'function') {
+                    return Promise.resolve(new Response('', { status: 200, headers: { 'content-type': 'text/plain' } }));
+                  }
+                  return Promise.resolve({ ok: true, status: 200, text: function() { return Promise.resolve(''); }, json: function() { return Promise.resolve(null); } });
+                }
+              } catch (e) {}
+              return origFetch.apply(window, arguments);
+            };
+          } else if (name === 'json-prune') {
+            var remove = String(a[0] || '').split(/\s+/).filter(function(x) { return x.length > 0; });
+            var keep = a.length > 1 ? String(a[1] || '').split(/\s+/).filter(function(x) { return x.length > 0; }) : [];
+            var walk = function(cur, prefix, depth) {
+              if (!cur || typeof cur !== 'object' || depth > 5) return;
+              for (var k in cur) {
+                if (!Object.prototype.hasOwnProperty.call(cur, k)) continue;
+                var path = prefix ? prefix + '.' + k : k;
+                var drop = false;
+                if (remove.indexOf(k) >= 0 || remove.indexOf(path) >= 0) drop = true;
+                if (keep.length && (keep.indexOf(k) >= 0 || keep.indexOf(path) >= 0)) drop = false;
+                if (drop) {
+                  try { delete cur[k]; } catch (e) {}
+                } else {
+                  walk(cur[k], path, depth + 1);
+                }
+              }
+            };
+            var origParse = JSON.parse;
+            JSON.parse = function() {
+              var out = origParse.apply(JSON, arguments);
+              try { walk(out, '', 0); } catch (e) {}
+              return out;
+            };
+          } else if (name === 'remove-attr') {
+            var attrs = String(a[0] || '').split(/\s+/).filter(function(x) { return x.length > 0; });
+            var sel = a.length > 1 ? a[1] : '';
+            if (!attrs.length) return;
+            var strip = function() {
+              try {
+                var nodes = sel ? document.querySelectorAll(sel) : document.querySelectorAll('[alt],[title],[aria-label]');
+                var limit = Math.min(nodes.length, 400);
+                for (var i = 0; i < limit; i++) {
+                  for (var j = 0; j < attrs.length; j++) {
+                    try { nodes[i].removeAttribute(attrs[j]); } catch (e) {}
+                  }
+                }
+              } catch (e) {}
+            };
+            strip();
+            try { setTimeout(strip, 400); } catch (e) {}
+            try { setTimeout(strip, 1500); } catch (e) {}
+          } else if (name === 'remove-class') {
+            var classes = String(a[0] || '').split(/\s+/).filter(function(x) { return x.length > 0; });
+            var rsel = a.length > 1 ? a[1] : '';
+            if (!classes.length) return;
+            var unclass = function() {
+              try {
+                var nodes = rsel ? document.querySelectorAll(rsel) : document.querySelectorAll('[class]');
+                var limit = Math.min(nodes.length, 400);
+                for (var i = 0; i < limit; i++) {
+                  if (!nodes[i].classList) continue;
+                  for (var j = 0; j < classes.length; j++) {
+                    try { nodes[i].classList.remove(classes[j]); } catch (e) {}
+                  }
+                }
+              } catch (e) {}
+            };
+            unclass();
+            try { setTimeout(unclass, 400); } catch (e) {}
+            try { setTimeout(unclass, 1500); } catch (e) {}
+          } else if (name === 'hide-if-contains') {
+            var needleText = a[0] || '';
+            var containerSel = a.length > 1 && a[1] ? a[1] : '*';
+            if (!needleText) return;
+            var scanHits = function() {
+              try {
+                var nodes = document.querySelectorAll(containerSel);
+                var limit = Math.min(nodes.length, 600);
+                for (var i = 0; i < limit; i++) {
+                  var el = nodes[i];
+                  if (!el || el === document.body || el === document.documentElement) continue;
+                  var text = el.textContent || '';
+                  if (text.length > 2000) continue;
+                  if (text.indexOf(needleText) >= 0) {
+                    try { el.style.setProperty('display', 'none', 'important'); } catch (e) {}
+                  }
+                }
+              } catch (e) {}
+            };
+            try { setTimeout(scanHits, 300); } catch (e) {}
+            try { setTimeout(scanHits, 1500); } catch (e) {}
+          }
+        } catch (e) {}
+      };
+      for (var i = 0; i < list.length && i < 80; i++) run(list[i]);
+    } catch (e) {}
+  }"""
+
     fun pageScript(
         shieldOn: Boolean,
         fingerprintNoise: Boolean = false,
         guardMode: String = "ASK",
-        filterCss: String = ""
+        filterCss: String = "",
+        scriptletsJson: String = "[]"
     ): String {
         val shield = if (shieldOn) "true" else "false"
         val fp = if (fingerprintNoise) FINGERPRINT_NOISE else ""
@@ -534,10 +733,16 @@ object BrowserScripts {
                 "      }\n" +
                 "    } catch (e) {}\n"
         } else ""
+        val scriptletBlock = "    try {\n" +
+            "      var __suhubCalls = JSON.parse(" + JSONObject.quote(scriptletsJson) + ");\n" +
+            "      __suhubScriptlets(__suhubCalls);\n" +
+            "    } catch (e) {}\n"
         return "(function(){\n  var shield = " + shield + ";\n" +
             MEDIA_HOOK +
             "  if (shield) {\n" +
+            "    var __suhubScriptlets = " + SCRIPTLETS + ";\n" +
             cssBlock +
+            scriptletBlock +
             SHIELD_EXTRA +
             "  }\n" +
             GUARD_HOOK.replace("__GUARD_MODE__", "'" + mode + "'") +

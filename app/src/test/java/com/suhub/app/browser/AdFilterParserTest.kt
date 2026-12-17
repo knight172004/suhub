@@ -36,10 +36,14 @@ class AdFilterParserTest {
     fun countsRulesAndSkipsUnsupportedOnes() {
         assertEquals(10, list.network.size)
         assertEquals(3, list.cosmetic.size)
-        assertEquals(1, list.skippedScriptlets)
-        assertEquals(1, list.skippedUnsupported)
+        assertEquals(1, list.scriptlets.size)
+        assertEquals(0, list.skippedScriptlets)
+        assertEquals(0, list.skippedCosmetic)
+        assertEquals(0, list.cspRules)
+        assertEquals(0, list.skippedUnsupported)
+        assertEquals(1, list.badfilters.size)
         assertEquals(0, list.invalid)
-        assertEquals(13, list.ruleCount)
+        assertEquals(14, list.ruleCount)
     }
 
     @Test
@@ -102,7 +106,9 @@ class AdFilterParserTest {
         val scriptlet = AdFilter.checkRule("##+js(noop)")
         assertTrue(scriptlet.ok)
         assertNotNull(scriptlet.note)
-        assertFalse(AdFilter.checkRule("||ads.example.com^${'$'}badfilter").ok)
+        assertTrue(AdFilter.checkRule("||ads.example.com^${'$'}badfilter").ok)
+        assertTrue(AdFilter.checkRule("||ads.example.com^${'$'}csp=script-src 'self'").ok)
+        assertTrue(AdFilter.checkRule("example.com#?#div:-abp-has(.ad)").ok)
         assertFalse(AdFilter.checkRule("example.com#?#div:has-text(x)").ok)
         assertFalse(AdFilter.checkRule("/[unclosed/").ok)
     }

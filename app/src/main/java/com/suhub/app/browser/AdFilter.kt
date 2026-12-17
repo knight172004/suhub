@@ -9,6 +9,16 @@ enum class ResourceType {
     DOCUMENT, SUBDOCUMENT, SCRIPT, IMAGE, STYLESHEET, FONT, MEDIA, XHR, POPUP, OBJECT, PING, WEBSOCKET, OTHER
 }
 
+/** Neutral response used for $redirect and $rewrite rules. */
+enum class RedirectResource {
+    GIF_1X1, EMPTY_SCRIPT, EMPTY_STYLESHEET, EMPTY_TEXT
+}
+
+/** Cosmetic rule families. */
+enum class CosmeticKind {
+    SELECTOR, PROCEDURAL, STYLE
+}
+
 /** One parsed network rule (block or @@ exception). The regex compiles lazily on first use. */
 class NetworkRule(
     val raw: String,
@@ -24,7 +34,10 @@ class NetworkRule(
     val types: Set<ResourceType>,
     val typesExclude: Set<ResourceType>,
     val important: Boolean,
-    val isRegex: Boolean
+    val isRegex: Boolean,
+    val key: String = "",
+    val generichide: Boolean = false,
+    val redirect: RedirectResource? = null
 ) {
     @Volatile
     private var compiled: Regex? = null
@@ -65,11 +78,24 @@ class NetworkRule(
     }
 }
 
-/** One cosmetic element hiding rule (##) or its exception (#@#). */
+/** One cosmetic element hiding rule (##), procedural rule (#?#) or style rule (#$#). */
 class CosmeticRule(
     val raw: String,
     val listId: String,
     val selector: String,
+    val includeDomains: List<String>,
+    val excludeDomains: List<String>,
+    val exception: Boolean,
+    val kind: CosmeticKind = CosmeticKind.SELECTOR,
+    val styleBody: String? = null
+)
+
+/** One ##+js scriptlet rule. */
+class ScriptletRule(
+    val raw: String,
+    val listId: String,
+    val name: String,
+    val args: List<String>,
     val includeDomains: List<String>,
     val excludeDomains: List<String>,
     val exception: Boolean
@@ -79,22 +105,49 @@ class ParsedList(
     val listId: String,
     val network: List<NetworkRule>,
     val cosmetic: List<CosmeticRule>,
+    val scriptlets: List<ScriptletRule>,
     val skippedScriptlets: Int,
+    val skippedCosmetic: Int,
+    val cspRules: Int,
     val skippedUnsupported: Int,
+    val badfilters: List<String>,
     val invalid: Int
 ) {
-    val ruleCount: Int get() = network.size + cosmetic.size
+    val ruleCount: Int get() = network.size + cosmetic.size + scriptlets.size
 }
+
+/** Counts of what the compiled engine kept and what it skipped, by kind. */
+data class RuleBreakdown(
+    val networkRules: Int = 0,
+    val exceptionRules: Int = 0,
+    val generichideRules: Int = 0,
+    val redirectRules: Int = 0,
+    val badfiltersListed: Int = 0,
+    val badfilterRemoved: Int = 0,
+    val cosmeticSelectors: Int = 0,
+    val cosmeticProcedural: Int = 0,
+    val cosmeticStyles: Int = 0,
+    val cosmeticSkipped: Int = 0,
+    val scriptletsActive: Int = 0,
+    val scriptletsSkipped: Int = 0,
+    val cspSkipped: Int = 0,
+    val unsupportedSkipped: Int = 0,
+    val invalid: Int = 0
+)
 
 data class RuleCheck(val ok: Boolean, val error: String? = null, val note: String? = null)
 
-data class FilterHit(val blocked: Boolean, val rule: String, val listId: String)
+data class FilterHit(
+    val blocked: Boolean,
+    val rule: String,
+    val listId: String,
+    val redirect: RedirectResource? = null
+)
 
 /**
- * Parser for the EasyList / EasyPrivacy filter syntax: network rules (||domain^, |scheme, path
- * substrings, * wildcards, /regex/), options ($third-party, $domain=, $script, $image,
- * $xmlhttprequest, $document, $popup, important and friends), @@ exception rules and cosmetic
- * rules (##selector, domain##selector, #@#exception). Scriptlets (##+js) are kept as clear no-ops.
+ * Parser for the EasyList / EasyPrivacy filter syntax: network rules, options, @@ exceptions,
+ * cosmetic rules, extended cosmetic rules (#?# mapped to the CSS subset WebView supports, #$# style
+ * rules) and scriptlet rules (##+js). Rules this engine cannot run are counted and skipped.
  */
 object AdFilter {
 
@@ -108,10 +161,27 @@ object AdFilter {
         "com.hk", "co.nz", "co.il"
     )
 
+    private val KNOWN_SCRIPTLETS = setOf(
+        "set-constant", "set", "abort-on-property-read", "aopr", "abort-on-property-write", "aopw",
+        "prevent-settimeout", "prevent-setinterval", "noeval", "prevent-fetch", "json-prune",
+        "remove-attr", "remove-class", "hide-if-contains"
+    )
+
+    private val UNSUPPORTED_PROCEDURAL = listOf(
+        ":has-text(", ":contains(", ":-abp-contains(", ":upward(", ":xpath(", ":matches-css(",
+        ":matches-attr(", ":matches-property(", ":min-text-length(", ":style(", ":remove(",
+        ":watch-attr(", ":others(", ":nth-ancestor(", ":matches-path(", ":-abp-properties(",
+        ":-abp-has-text("
+    )
+
     private sealed class LineParse {
         class Network(val rule: NetworkRule) : LineParse()
         class Cosmetic(val rule: CosmeticRule) : LineParse()
-        object Scriptlet : LineParse()
+        class Scriptlet(val rule: ScriptletRule) : LineParse()
+        class Badfilter(val key: String) : LineParse()
+        object SkippedScriptlet : LineParse()
+        object SkippedCosmetic : LineParse()
+        object SkippedCsp : LineParse()
         object Unsupported : LineParse()
         object Invalid : LineParse()
     }
@@ -163,7 +233,11 @@ object AdFilter {
     fun parseList(listId: String, text: String): ParsedList {
         val network = ArrayList<NetworkRule>()
         val cosmetic = ArrayList<CosmeticRule>()
-        var scriptlets = 0
+        val scriptlets = ArrayList<ScriptletRule>()
+        val badfilters = ArrayList<String>()
+        var skippedScriptlets = 0
+        var skippedCosmetic = 0
+        var cspRules = 0
         var unsupported = 0
         var invalid = 0
         for (rawLine in text.lineSequence()) {
@@ -177,15 +251,21 @@ object AdFilter {
             when (parsed) {
                 is LineParse.Network -> network.add(parsed.rule)
                 is LineParse.Cosmetic -> cosmetic.add(parsed.rule)
-                LineParse.Scriptlet -> scriptlets++
+                is LineParse.Scriptlet -> scriptlets.add(parsed.rule)
+                is LineParse.Badfilter -> badfilters.add(parsed.key)
+                LineParse.SkippedScriptlet -> skippedScriptlets++
+                LineParse.SkippedCosmetic -> skippedCosmetic++
+                LineParse.SkippedCsp -> cspRules++
                 LineParse.Unsupported -> unsupported++
                 LineParse.Invalid -> invalid++
             }
         }
-        return ParsedList(listId, network, cosmetic, scriptlets, unsupported, invalid)
+        return ParsedList(
+            listId, network, cosmetic, scriptlets, skippedScriptlets, skippedCosmetic,
+            cspRules, unsupported, badfilters, invalid
+        )
     }
 
-    /** Validates one line typed in the custom rules editor. */
     fun checkRule(raw: String): RuleCheck {
         val line = raw.trim()
         if (line.isEmpty()) return RuleCheck(true)
@@ -197,14 +277,17 @@ object AdFilter {
         }) {
             is LineParse.Network -> RuleCheck(true)
             is LineParse.Cosmetic -> RuleCheck(true)
-            LineParse.Scriptlet -> RuleCheck(true, note = "Scriptlet kept as a no-op")
+            is LineParse.Scriptlet -> RuleCheck(true)
+            is LineParse.Badfilter -> RuleCheck(true, note = "Disables a matching rule")
+            LineParse.SkippedScriptlet -> RuleCheck(true, note = "Scriptlet not supported: kept as a no-op")
+            LineParse.SkippedCosmetic -> RuleCheck(false, "Selector not supported in WebView")
+            LineParse.SkippedCsp -> RuleCheck(true, note = "CSP rule saved; not applied (WebView cannot add response headers)")
             LineParse.Unsupported -> RuleCheck(false, "Unsupported syntax or option")
             LineParse.Invalid -> RuleCheck(false, "Invalid rule")
         }
     }
 
     private fun parseLine(line: String, listId: String): LineParse {
-        // Cosmetics first: the marker appears before any '$'.
         val markerInfo = cosmeticMarker(line)
         if (markerInfo != null) return parseCosmetic(line, markerInfo.first, markerInfo.second, listId)
         if (line.startsWith("#")) return LineParse.Invalid
@@ -214,7 +297,7 @@ object AdFilter {
     private fun cosmeticMarker(line: String): Pair<Int, String>? {
         var best = -1
         var bestMarker = ""
-        val markers = listOf("#@#", "##", "#?#", "#$#", "#@$#")
+        val markers = listOf("#@?#", "#@$#", "#?#", "#$#", "#@#", "##")
         for (m in markers) {
             val i = line.indexOf(m)
             if (i >= 0 && (best < 0 || i < best)) {
@@ -226,37 +309,195 @@ object AdFilter {
     }
 
     private fun parseCosmetic(line: String, index: Int, marker: String, listId: String): LineParse {
-        if (marker == "#?#" || marker == "#$#" || marker == "#@$#") return LineParse.Unsupported
         var domainPart = line.substring(0, index).trim()
         if (domainPart.startsWith("@@")) domainPart = domainPart.substring(2)
-        val selector = line.substring(index + marker.length).trim()
-        if (selector.isEmpty()) return LineParse.Invalid
-        if (selector.startsWith("+js(")) return LineParse.Scriptlet
-        if (selector.length > 300) return LineParse.Invalid
-        if (selector.contains(":has-text(") || selector.contains(":upward(") || selector.contains(":xpath(") ||
-            selector.contains(":-abp-") || selector.contains(":matches-css") || selector.contains(":style(") ||
-            selector.contains(":remove(") || selector.contains(":watch-attr(") ||
-            selector.contains("{") || selector.contains("}") || selector.contains("<")
-        ) return LineParse.Unsupported
-        if (selector.any { it == '\n' || it == '\r' }) {
-            return LineParse.Invalid
+        val body = line.substring(index + marker.length).trim()
+        if (body.isEmpty()) return LineParse.Invalid
+        val domains = parseCosmeticDomains(domainPart) ?: return LineParse.SkippedCosmetic
+        val include = domains.first
+        val exclude = domains.second
+        val exception = marker == "#@#" || marker == "#@?#" || marker == "#@$#"
+
+        if (body.startsWith("+js(")) {
+            if (marker != "##" && marker != "#@#") return LineParse.SkippedScriptlet
+            if (!body.endsWith(")")) return LineParse.SkippedScriptlet
+            val inner = body.substring(4, body.length - 1)
+            val parts = parseScriptletArgs(inner)
+            if (parts.isEmpty()) return LineParse.SkippedScriptlet
+            val rawName = parts[0].lowercase(Locale.US).removeSuffix(".js").trim()
+            if (rawName.isEmpty() || rawName !in KNOWN_SCRIPTLETS) return LineParse.SkippedScriptlet
+            val args = parts.drop(1)
+            if (args.size < requiredScriptletArgs(rawName)) return LineParse.SkippedScriptlet
+            return LineParse.Scriptlet(
+                ScriptletRule(line, listId, rawName, args, include, exclude, exception)
+            )
         }
+
+        if (marker == "#?#" || marker == "#@?#") {
+            val mapped = mapProceduralSelector(body) ?: return LineParse.SkippedCosmetic
+            return LineParse.Cosmetic(
+                CosmeticRule(line, listId, mapped, include, exclude, exception, CosmeticKind.PROCEDURAL, null)
+            )
+        }
+
+        if (marker == "#$#" || marker == "#@$#") {
+            val open = body.indexOf('{')
+            val close = body.lastIndexOf('}')
+            if (open <= 0 || close <= open || close != body.length - 1) return LineParse.SkippedCosmetic
+            val sel = body.substring(0, open).trim()
+            val decl = body.substring(open + 1, close).trim()
+            if (sel.isEmpty() || decl.isEmpty() || sel.length > 300 || decl.length > 400) {
+                return LineParse.SkippedCosmetic
+            }
+            val lowSel = sel.lowercase(Locale.US)
+            val lowDecl = decl.lowercase(Locale.US)
+            if (sel.contains("{") || sel.contains("}") || sel.contains("<") ||
+                decl.contains("{") || decl.contains("}") || decl.contains("<") ||
+                lowSel.contains(":has-text(") || lowSel.contains(":upward(") || lowSel.contains(":xpath(") ||
+                lowDecl.contains("javascript:") || lowDecl.contains("expression(") ||
+                lowDecl.contains("@import")
+            ) return LineParse.SkippedCosmetic
+            return LineParse.Cosmetic(
+                CosmeticRule(line, listId, sel, include, exclude, exception, CosmeticKind.STYLE, decl)
+            )
+        }
+
+        if (body.length > 300) return LineParse.Invalid
+        val low = body.lowercase(Locale.US)
+        for (bad in UNSUPPORTED_PROCEDURAL) {
+            if (low.contains(bad)) return LineParse.SkippedCosmetic
+        }
+        if (body.contains("{") || body.contains("}") || body.contains("<") ||
+            body.contains("\n") || body.contains("\r")
+        ) return LineParse.SkippedCosmetic
+        return LineParse.Cosmetic(
+            CosmeticRule(line, listId, body, include, exclude, exception, CosmeticKind.SELECTOR, null)
+        )
+    }
+
+    private fun parseCosmeticDomains(domainPart: String): Pair<List<String>, List<String>>? {
         val include = ArrayList<String>()
         val exclude = ArrayList<String>()
-        if (domainPart.isNotEmpty()) {
-            for (rawPart in domainPart.split(',')) {
-                val part = rawPart.trim().lowercase(Locale.US)
-                if (part.isEmpty()) continue
-                val neg = part.startsWith("~")
-                val d = if (neg) part.substring(1) else part
-                if (d.isEmpty() || d.any { !(it.isLetterOrDigit() || it == '-' || it == '.') } || !d.contains('.')) {
-                    return LineParse.Unsupported
+        if (domainPart.isEmpty()) return include to exclude
+        for (rawPart in domainPart.split(',')) {
+            val part = rawPart.trim().lowercase(Locale.US)
+            if (part.isEmpty()) continue
+            val neg = part.startsWith("~")
+            val d = if (neg) part.substring(1) else part
+            if (d.isEmpty() || d.any { !(it.isLetterOrDigit() || it == '-' || it == '.' || it == '_') } ||
+                !d.contains('.')
+            ) return null
+            if (neg) exclude.add(d) else include.add(d)
+        }
+        return include to exclude
+    }
+
+    fun parseScriptletArgs(input: String): List<String> {
+        val out = ArrayList<String>()
+        val cur = StringBuilder()
+        var i = 0
+        while (i < input.length) {
+            val c = input[i]
+            if (c == '\\' && i + 1 < input.length) {
+                val n = input[i + 1]
+                if (n == ',' || n == '\\') {
+                    cur.append(n)
+                    i += 2
+                    continue
                 }
-                if (neg) exclude.add(d) else include.add(d)
+                cur.append(c)
+                i++
+                continue
+            }
+            if (c == ',') {
+                out.add(cur.toString().trim())
+                cur.setLength(0)
+                i++
+                continue
+            }
+            cur.append(c)
+            i++
+        }
+        out.add(cur.toString().trim())
+        while (out.size > 1 && out[out.size - 1].isEmpty()) out.removeAt(out.size - 1)
+        if (out.size == 1 && out[0].isEmpty()) return emptyList()
+        return out
+    }
+
+    private fun requiredScriptletArgs(name: String): Int = when (name) {
+        "set-constant", "set" -> 2
+        "abort-on-property-read", "aopr", "abort-on-property-write", "aopw" -> 1
+        "json-prune", "remove-attr", "remove-class", "hide-if-contains" -> 1
+        else -> 0
+    }
+
+    fun mapProceduralSelector(selector: String): String? {
+        var s = selector.trim()
+        if (s.isEmpty() || s.length > 300) return null
+        val low = s.lowercase(Locale.US)
+        for (bad in UNSUPPORTED_PROCEDURAL) {
+            if (low.contains(bad)) return null
+        }
+        if (s.any { it == '{' || it == '}' || it == '<' || it == '\n' || it == '\r' }) return null
+        s = Regex("(?i):-abp-has\\(").replace(s, ":has(")
+        var depth = 0
+        for (c in s) {
+            if (c == '(') depth++
+            else if (c == ')') {
+                depth--
+                if (depth < 0) return null
             }
         }
-        val exception = marker == "#@#"
-        return LineParse.Cosmetic(CosmeticRule(line, listId, selector, include, exclude, exception))
+        if (depth != 0) return null
+        return s
+    }
+
+    fun badfilterKey(line: String): String {
+        var body = line.trim()
+        var prefix = ""
+        if (body.startsWith("@@")) {
+            prefix = "@@"
+            body = body.substring(2)
+        }
+        val dollar = body.lastIndexOf('$')
+        if (dollar > 0 && dollar < body.length - 1) {
+            val after = body.substring(dollar + 1)
+            if (looksLikeOptions(after)) {
+                val kept = ArrayList<String>()
+                for (rawTok in after.split(',')) {
+                    val tok = rawTok.trim()
+                    if (tok.isEmpty()) continue
+                    if (tok.equals("badfilter", ignoreCase = true) || tok.equals("~badfilter", ignoreCase = true)) continue
+                    kept.add(tok)
+                }
+                val pat = body.substring(0, dollar)
+                return if (kept.isEmpty()) prefix + pat else prefix + pat + "\$" + kept.joinToString(",")
+            }
+        }
+        return prefix + body
+    }
+
+    private fun looksLikeOptions(s: String): Boolean {
+        if (s.isEmpty()) return false
+        val low = s.lowercase(Locale.US)
+        if (low.startsWith("csp") || low.contains(",csp")) return true
+        for (c in s) {
+            if (!(c.isLetterOrDigit() || c == '_' || c == '~' || c == '-' || c == ',' || c == '=' ||
+                    c == '|' || c == '.' || c == ':')
+            ) return false
+        }
+        return true
+    }
+
+    fun redirectFor(value: String): RedirectResource {
+        val v = value.lowercase(Locale.US).trim()
+        if (v.contains("css")) return RedirectResource.EMPTY_STYLESHEET
+        if (v.contains("js") || v.contains("script")) return RedirectResource.EMPTY_SCRIPT
+        if (v.contains("text") || v.contains(".txt") || v.contains("empty")) return RedirectResource.EMPTY_TEXT
+        if (v.contains("gif") || v.contains("png") || v.contains("jpg") || v.contains("jpeg") ||
+            v.contains("image") || v.contains("1x1") || v.contains("pixel") || v.contains("transparent")
+        ) return RedirectResource.GIF_1X1
+        return RedirectResource.EMPTY_TEXT
     }
 
     private fun parseNetwork(line: String, listId: String): LineParse {
@@ -269,17 +510,26 @@ object AdFilter {
         var pattern = body
         var optionText: String? = null
         val dollar = body.lastIndexOf('$')
-        if (dollar > 0) {
+        if (dollar > 0 && dollar < body.length - 1) {
             val after = body.substring(dollar + 1)
-            if (after.isNotEmpty() && after.all { it.isLetterOrDigit() || it == '_' || it == '~' || it == '-' || it == ',' || it == '=' || it == '|' || it == '.' || it == ':' }) {
+            if (looksLikeOptions(after)) {
                 pattern = body.substring(0, dollar)
                 optionText = after
             }
         }
         if (pattern.isEmpty()) return LineParse.Invalid
+        if (optionText != null) {
+            val lowOpts = optionText.lowercase(Locale.US)
+            if (lowOpts == "csp" || lowOpts.startsWith("csp=") || lowOpts.contains(",csp=")) {
+                return LineParse.SkippedCsp
+            }
+        }
         var thirdParty: Boolean? = null
         var important = false
         var matchCase = false
+        var generichide = false
+        var badfilter = false
+        var redirect: RedirectResource? = null
         val domainsInclude = ArrayList<String>()
         val domainsExclude = ArrayList<String>()
         val types = HashSet<ResourceType>()
@@ -303,6 +553,12 @@ object AdFilter {
                     }
                     continue
                 }
+                if (lower.startsWith("rewrite=") || lower.startsWith("redirect=")) {
+                    val v = tok.substringAfter('=')
+                    if (v.isEmpty()) return LineParse.Unsupported
+                    redirect = redirectFor(v)
+                    continue
+                }
                 var neg = false
                 var name = lower
                 if (name.startsWith("~")) {
@@ -314,6 +570,8 @@ object AdFilter {
                     "first-party", "1p" -> thirdParty = if (neg) true else false
                     "important" -> if (!neg) important = true
                     "match-case" -> if (!neg) matchCase = true
+                    "badfilter" -> if (!neg) badfilter = true
+                    "generichide", "ghide" -> if (!neg) generichide = true
                     "all" -> { /* no type restriction */ }
                     else -> {
                         val type = typeForToken(name) ?: return LineParse.Unsupported
@@ -322,6 +580,8 @@ object AdFilter {
                 }
             }
         }
+        if (badfilter) return LineParse.Badfilter(badfilterKey(line))
+        val key = badfilterKey(line)
         val isRegex = pattern.length > 2 && pattern.startsWith("/") && pattern.endsWith("/") &&
             pattern.lastIndexOf('/') == pattern.length - 1
         if (isRegex) {
@@ -339,7 +599,8 @@ object AdFilter {
                     raw = line, listId = listId, pattern = pattern, exception = exception,
                     hostKey = null, regexSource = regexBody, matchCase = matchCase,
                     thirdParty = thirdParty, domainsInclude = domainsInclude, domainsExclude = domainsExclude,
-                    types = types, typesExclude = typesExclude, important = important, isRegex = true
+                    types = types, typesExclude = typesExclude, important = important, isRegex = true,
+                    key = key, generichide = generichide, redirect = redirect
                 )
             )
         }
@@ -351,7 +612,8 @@ object AdFilter {
                     raw = line, listId = listId, pattern = pattern, exception = exception,
                     hostKey = hostMatch.groupValues[1], regexSource = null, matchCase = matchCase,
                     thirdParty = thirdParty, domainsInclude = domainsInclude, domainsExclude = domainsExclude,
-                    types = types, typesExclude = typesExclude, important = important, isRegex = false
+                    types = types, typesExclude = typesExclude, important = important, isRegex = false,
+                    key = key, generichide = generichide, redirect = redirect
                 )
             )
         }
@@ -361,7 +623,8 @@ object AdFilter {
                 raw = line, listId = listId, pattern = pattern, exception = exception,
                 hostKey = null, regexSource = regexSource, matchCase = matchCase,
                 thirdParty = thirdParty, domainsInclude = domainsInclude, domainsExclude = domainsExclude,
-                types = types, typesExclude = typesExclude, important = important, isRegex = false
+                types = types, typesExclude = typesExclude, important = important, isRegex = false,
+                key = key, generichide = generichide, redirect = redirect
             )
         )
     }
@@ -413,38 +676,77 @@ object AdFilter {
 }
 
 /**
- * Compiled matcher for one set of parsed lists. Host-anchored rules go into a host hash map for
- * the fast path; wildcard, path and regex rules get a 3-gram keyword index plus a small always
- * list. Exception rules (@@) and $important follow the usual precedence.
+ * Compiled matcher for one set of parsed lists. Host-anchored rules go into a host hash map,
+ * wildcard/path/regex rules into a 3-gram index plus an always list. Handles exceptions,
+ * $important, $badfilter, $generichide, redirect substitution and extended cosmetics/scriptlets.
  */
 class FilterEngine(sources: List<ParsedList>) {
 
     private val hostMap = HashMap<String, ArrayList<NetworkRule>>()
     private val gramIndex = HashMap<String, ArrayList<NetworkRule>>()
     private val always = ArrayList<NetworkRule>()
+    private val generichideRules = ArrayList<NetworkRule>()
     private val cosmeticGeneric = ArrayList<CosmeticRule>()
     private val cosmeticGenericExceptions = ArrayList<CosmeticRule>()
     private val cosmeticByDomain = HashMap<String, ArrayList<CosmeticRule>>()
     private val cosmeticExceptionsByDomain = HashMap<String, ArrayList<CosmeticRule>>()
+    private val scriptletGeneric = ArrayList<ScriptletRule>()
+    private val scriptletGenericExceptions = ArrayList<ScriptletRule>()
+    private val scriptletByDomain = HashMap<String, ArrayList<ScriptletRule>>()
+    private val scriptletExceptionsByDomain = HashMap<String, ArrayList<ScriptletRule>>()
     private val docExceptionHosts = HashSet<String>()
     private val docExceptionRules = ArrayList<NetworkRule>()
     private val pageAllow = ConcurrentHashMap<String, String>()
+    private val genericHideCache = ConcurrentHashMap<String, Boolean>()
 
+    val breakdown: RuleBreakdown
     val networkCount: Int
     val cosmeticCount: Int
     val skippedCount: Int
     private val perList: HashMap<String, Int> = HashMap()
 
     init {
-        var net = 0
-        var cosm = 0
-        var skipped = 0
+        val badKeys = HashSet<String>()
         for (source in sources) {
-            net += source.network.size
-            cosm += source.cosmetic.size
-            skipped += source.skippedScriptlets + source.skippedUnsupported
+            for (k in source.badfilters) badKeys.add(k)
+        }
+        var netActive = 0
+        var cosmActive = 0
+        var skipped = 0
+        var netRules = 0
+        var exceptions = 0
+        var gh = 0
+        var redirects = 0
+        var badListed = 0
+        var badRemoved = 0
+        var selCount = 0
+        var procCount = 0
+        var styleCount = 0
+        var cosmSkipped = 0
+        var scrActive = 0
+        var scrSkipped = 0
+        var cspSkip = 0
+        var unsupported = 0
+        var invalid = 0
+        for (source in sources) {
+            badListed += source.badfilters.size
+            cspSkip += source.cspRules
+            scrSkipped += source.skippedScriptlets
+            cosmSkipped += source.skippedCosmetic
+            unsupported += source.skippedUnsupported
+            invalid += source.invalid
             perList[source.listId] = (perList[source.listId] ?: 0) + source.ruleCount
             for (rule in source.network) {
+                if (rule.key.isNotEmpty() && badKeys.contains(rule.key)) {
+                    badRemoved++
+                    continue
+                }
+                netActive++
+                if (rule.generichide) {
+                    generichideRules.add(rule)
+                    gh++
+                    continue
+                }
                 if (rule.hostKey != null) {
                     var list = hostMap[rule.hostKey]
                     if (list == null) {
@@ -466,11 +768,19 @@ class FilterEngine(sources: List<ParsedList>) {
                         always.add(rule)
                     }
                 }
+                if (rule.exception) exceptions++ else netRules++
+                if (rule.redirect != null) redirects++
                 if (rule.exception && rule.types.contains(ResourceType.DOCUMENT)) {
                     if (rule.hostKey != null) docExceptionHosts.add(rule.hostKey) else docExceptionRules.add(rule)
                 }
             }
             for (rule in source.cosmetic) {
+                cosmActive++
+                when (rule.kind) {
+                    CosmeticKind.SELECTOR -> selCount++
+                    CosmeticKind.PROCEDURAL -> procCount++
+                    CosmeticKind.STYLE -> styleCount++
+                }
                 if (rule.exception) {
                     if (rule.includeDomains.isEmpty()) {
                         cosmeticGenericExceptions.add(rule)
@@ -499,10 +809,58 @@ class FilterEngine(sources: List<ParsedList>) {
                     }
                 }
             }
+            for (s in source.scriptlets) {
+                scrActive++
+                if (s.exception) {
+                    if (s.includeDomains.isEmpty()) {
+                        scriptletGenericExceptions.add(s)
+                    } else {
+                        for (d in s.includeDomains) {
+                            var list = scriptletExceptionsByDomain[d]
+                            if (list == null) {
+                                list = ArrayList()
+                                scriptletExceptionsByDomain[d] = list
+                            }
+                            list.add(s)
+                        }
+                    }
+                } else {
+                    if (s.includeDomains.isEmpty()) {
+                        scriptletGeneric.add(s)
+                    } else {
+                        for (d in s.includeDomains) {
+                            var list = scriptletByDomain[d]
+                            if (list == null) {
+                                list = ArrayList()
+                                scriptletByDomain[d] = list
+                            }
+                            list.add(s)
+                        }
+                    }
+                }
+            }
         }
-        networkCount = net
-        cosmeticCount = cosm
+        networkCount = netActive
+        cosmeticCount = cosmActive
+        skipped = scrSkipped + cosmSkipped + cspSkip + unsupported
         skippedCount = skipped
+        breakdown = RuleBreakdown(
+            networkRules = netRules,
+            exceptionRules = exceptions,
+            generichideRules = gh,
+            redirectRules = redirects,
+            badfiltersListed = badListed,
+            badfilterRemoved = badRemoved,
+            cosmeticSelectors = selCount,
+            cosmeticProcedural = procCount,
+            cosmeticStyles = styleCount,
+            cosmeticSkipped = cosmSkipped,
+            scriptletsActive = scrActive,
+            scriptletsSkipped = scrSkipped,
+            cspSkipped = cspSkip,
+            unsupportedSkipped = unsupported,
+            invalid = invalid
+        )
     }
 
     fun countsByList(): Map<String, Int> = perList.toMap()
@@ -549,7 +907,7 @@ class FilterEngine(sources: List<ParsedList>) {
         val e = exception
         if (b != null) {
             if (e != null && (!b.important || e.important)) return FilterHit(false, e.raw, e.listId)
-            return FilterHit(true, b.raw, b.listId)
+            return FilterHit(true, b.raw, b.listId, b.redirect)
         }
         return null
     }
@@ -602,17 +960,53 @@ class FilterEngine(sources: List<ParsedList>) {
         return rx.containsMatchIn(target)
     }
 
-    fun cosmeticSelectors(pageHost: String, genericCap: Int = 800, domainCap: Int = 500): List<String> {
+    fun isGenericHidden(pageUrl: String, pageHost: String): Boolean {
+        if (generichideRules.isEmpty()) return false
+        val cached = genericHideCache[pageUrl]
+        if (cached != null) return cached
+        var found = false
+        for (r in generichideRules) {
+            if (generichideMatches(r, pageUrl, pageHost)) {
+                found = true
+                break
+            }
+        }
+        if (genericHideCache.size > 200) genericHideCache.clear()
+        genericHideCache[pageUrl] = found
+        return found
+    }
+
+    private fun generichideMatches(rule: NetworkRule, pageUrl: String, pageHost: String): Boolean {
+        if (rule.domainsInclude.isNotEmpty() &&
+            (pageHost.isEmpty() || !AdFilter.domainInList(rule.domainsInclude, pageHost))
+        ) return false
+        if (rule.domainsExclude.isNotEmpty() && pageHost.isNotEmpty() &&
+            AdFilter.domainInList(rule.domainsExclude, pageHost)
+        ) return false
+        val hk = rule.hostKey
+        if (hk != null) return pageHost == hk || pageHost.endsWith("." + hk)
+        val rx = rule.regex() ?: return false
+        return rx.containsMatchIn(pageUrl)
+    }
+
+    fun cosmeticSelectors(pageHost: String): List<String> = cosmeticSelectors(pageHost, null)
+
+    fun cosmeticSelectors(
+        pageHost: String,
+        pageUrl: String?,
+        genericCap: Int = 800,
+        domainCap: Int = 500
+    ): List<String> {
         val host = AdFilter.normalizeHost(pageHost)
         val excluded = HashSet<String>()
         for (r in cosmeticGenericExceptions) {
-            if (domainsOk(r, host)) excluded.add(r.selector)
+            if (r.kind != CosmeticKind.STYLE && domainsOk(r, host)) excluded.add(r.selector)
         }
         if (host.isNotEmpty()) {
             var h = host
             while (h.isNotEmpty()) {
                 cosmeticExceptionsByDomain[h]?.forEach { r ->
-                    if (domainsOk(r, host)) excluded.add(r.selector)
+                    if (r.kind != CosmeticKind.STYLE && domainsOk(r, host)) excluded.add(r.selector)
                 }
                 val dot = h.indexOf('.')
                 if (dot < 0) break
@@ -625,8 +1019,8 @@ class FilterEngine(sources: List<ParsedList>) {
             var h = host
             while (h.isNotEmpty() && specific < domainCap) {
                 cosmeticByDomain[h]?.forEach { r ->
-                    if (specific < domainCap && domainsOk(r, host) && !excluded.contains(r.selector) &&
-                        result.add(r.selector)
+                    if (r.kind != CosmeticKind.STYLE && specific < domainCap && domainsOk(r, host) &&
+                        !excluded.contains(r.selector) && result.add(r.selector)
                     ) specific++
                 }
                 val dot = h.indexOf('.')
@@ -634,17 +1028,130 @@ class FilterEngine(sources: List<ParsedList>) {
                 h = h.substring(dot + 1)
             }
         }
-        var generic = 0
-        for (r in cosmeticGeneric) {
-            if (generic >= genericCap) break
-            if (!domainsOk(r, host)) continue
-            if (excluded.contains(r.selector)) continue
-            if (result.add(r.selector)) generic++
+        val hideGeneric = pageUrl != null && host.isNotEmpty() && isGenericHidden(pageUrl, host)
+        if (!hideGeneric) {
+            var generic = 0
+            for (r in cosmeticGeneric) {
+                if (generic >= genericCap) break
+                if (r.kind == CosmeticKind.STYLE) continue
+                if (!domainsOk(r, host)) continue
+                if (excluded.contains(r.selector)) continue
+                if (result.add(r.selector)) generic++
+            }
         }
         return result.toList()
     }
 
+    fun styleRulesFor(pageHost: String, pageUrl: String? = null): List<String> {
+        val host = AdFilter.normalizeHost(pageHost)
+        val excluded = HashSet<String>()
+        for (r in cosmeticGenericExceptions) {
+            if (r.kind == CosmeticKind.STYLE && domainsOk(r, host)) excluded.add(r.selector)
+        }
+        if (host.isNotEmpty()) {
+            var h = host
+            while (h.isNotEmpty()) {
+                cosmeticExceptionsByDomain[h]?.forEach { r ->
+                    if (r.kind == CosmeticKind.STYLE && domainsOk(r, host)) excluded.add(r.selector)
+                }
+                val dot = h.indexOf('.')
+                if (dot < 0) break
+                h = h.substring(dot + 1)
+            }
+        }
+        val out = LinkedHashSet<String>()
+        val addRule: (CosmeticRule) -> Unit = { r ->
+            if (r.kind == CosmeticKind.STYLE && out.size < 200 && domainsOk(r, host)) {
+                val body = r.styleBody
+                if (body != null && !excluded.contains(r.selector)) {
+                    out.add(r.selector + "{" + body + "}")
+                }
+            }
+        }
+        if (host.isNotEmpty()) {
+            var h = host
+            while (h.isNotEmpty() && out.size < 200) {
+                cosmeticByDomain[h]?.forEach(addRule)
+                val dot = h.indexOf('.')
+                if (dot < 0) break
+                h = h.substring(dot + 1)
+            }
+        }
+        val hideGeneric = pageUrl != null && host.isNotEmpty() && isGenericHidden(pageUrl, host)
+        if (!hideGeneric) {
+            for (r in cosmeticGeneric) {
+                if (out.size >= 200) break
+                addRule(r)
+            }
+        }
+        return out.toList()
+    }
+
+    fun scriptletsFor(pageHost: String): List<List<String>> {
+        val host = AdFilter.normalizeHost(pageHost)
+        val active = ArrayList<ScriptletRule>()
+        val exceptions = ArrayList<ScriptletRule>()
+        for (s in scriptletGeneric) {
+            if (scriptletDomainsOk(s, host)) active.add(s)
+        }
+        if (host.isNotEmpty()) {
+            var h = host
+            while (h.isNotEmpty()) {
+                scriptletByDomain[h]?.forEach { s ->
+                    if (scriptletDomainsOk(s, host)) active.add(s)
+                }
+                val dot = h.indexOf('.')
+                if (dot < 0) break
+                h = h.substring(dot + 1)
+            }
+        }
+        for (s in scriptletGenericExceptions) {
+            if (scriptletDomainsOk(s, host)) exceptions.add(s)
+        }
+        if (host.isNotEmpty()) {
+            var h = host
+            while (h.isNotEmpty()) {
+                scriptletExceptionsByDomain[h]?.forEach { s ->
+                    if (scriptletDomainsOk(s, host)) exceptions.add(s)
+                }
+                val dot = h.indexOf('.')
+                if (dot < 0) break
+                h = h.substring(dot + 1)
+            }
+        }
+        val out = ArrayList<List<String>>()
+        val seen = HashSet<String>()
+        for (s in active) {
+            var blocked = false
+            for (e in exceptions) {
+                if (e.name == s.name && (e.args.isEmpty() || e.args == s.args)) {
+                    blocked = true
+                    break
+                }
+            }
+            if (blocked) continue
+            val key = s.name + "|" + s.args.joinToString(",")
+            if (!seen.add(key)) continue
+            if (out.size >= 80) break
+            val call = ArrayList<String>(1 + s.args.size)
+            call.add(s.name)
+            call.addAll(s.args)
+            out.add(call)
+        }
+        return out
+    }
+
     private fun domainsOk(rule: CosmeticRule, host: String): Boolean {
+        if (rule.includeDomains.isNotEmpty() && (host.isEmpty() || !AdFilter.domainInList(rule.includeDomains, host))) {
+            return false
+        }
+        if (rule.excludeDomains.isNotEmpty() && host.isNotEmpty() &&
+            AdFilter.domainInList(rule.excludeDomains, host)
+        ) return false
+        return true
+    }
+
+    private fun scriptletDomainsOk(rule: ScriptletRule, host: String): Boolean {
         if (rule.includeDomains.isNotEmpty() && (host.isEmpty() || !AdFilter.domainInList(rule.includeDomains, host))) {
             return false
         }

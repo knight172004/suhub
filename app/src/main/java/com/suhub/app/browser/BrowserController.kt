@@ -70,7 +70,8 @@ class BrowserController(private val context: Context) : BrowserHost {
     var dataVersion by mutableStateOf(0)
     var notice by mutableStateOf<String?>(null)
     var readerPage by mutableStateOf<ReaderPage?>(null)
-    var guardPrompt by mutableStateOf<GuardPrompt?>(null)
+    private val prompts = androidx.compose.runtime.mutableStateMapOf<String, GuardPrompt>()
+    fun guardPromptForActive(): GuardPrompt? = prompts[activeId] ?: prompts.values.firstOrNull()
     var pickerOn by mutableStateOf(false)
     private val guardStates = HashMap<String, TabGuard>()
     private val tempViews = HashSet<WebView>()
@@ -114,25 +115,40 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     fun attach(frame: FrameLayout) {
-        if (disposed || attached) return
+        if (disposed) return
         attached = true
         container = frame
-        val restored = BrowserStore.session(app)
-        if (restored.isNotEmpty()) {
-            restored.take(BrowserStore.MAX_TABS).forEach { saved ->
-                val tab = BrowserTab(UUID.randomUUID().toString(), false, saved.url)
-                tab.title = saved.title
-                tab.loading = true
-                pageUrls[tab.id] = saved.url
+        if (tabList.isEmpty()) {
+            val restored = BrowserStore.session(app)
+            if (restored.tabs.isNotEmpty()) {
+                restored.tabs.take(BrowserStore.MAX_TABS).forEach { saved ->
+                    val tab = BrowserTab(UUID.randomUUID().toString(), false, saved.url)
+                    tab.title = saved.title
+                    tab.history.addAll(saved.history.ifEmpty { listOf(saved.url) })
+                    tab.historyIndex = if (saved.historyIndex in tab.history.indices) saved.historyIndex else tab.history.size - 1
+                    tab.loading = true
+                    pageUrls[tab.id] = saved.url
+                    tabList.add(tab)
+                    val web = ensureView(tab)
+                    web.loadUrl(saved.url)
+                }
+                val sel = restored.selected.coerceIn(0, tabList.size - 1)
+                activeId = tabList[sel].id
+            } else {
+                val tab = BrowserTab(UUID.randomUUID().toString(), false, null)
                 tabList.add(tab)
-                val web = ensureView(tab)
-                web.loadUrl(saved.url)
+                activeId = tab.id
             }
-            activeId = tabList.first().id
-        } else {
-            val tab = BrowserTab(UUID.randomUUID().toString(), false, null)
-            tabList.add(tab)
-            activeId = tab.id
+        }
+        views.forEach { (_, web) ->
+            val parent = web.parent as? ViewGroup
+            if (parent !== frame) {
+                parent?.removeView(web)
+                frame.addView(
+                    web,
+                    FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                )
+            }
         }
         syncVisibility()
         applyCookieMode()
@@ -149,7 +165,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         pageUrls.clear()
         tabList.clear()
         guardStates.clear()
-        guardPrompt = null
+        prompts.clear()
         pickerOn = false
         container = null
         attached = false
@@ -222,8 +238,11 @@ class BrowserController(private val context: Context) : BrowserHost {
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 if (!title.isNullOrBlank()) {
                     onMain {
-                        tab.title = title
-                        saveSession()
+                        val actual = views[tab.id]?.url
+                        if (actual == null || !blockedDestination(tab, actual)) {
+                            tab.title = title
+                            saveSession()
+                        }
                     }
                 }
             }
@@ -330,15 +349,54 @@ class BrowserController(private val context: Context) : BrowserHost {
     override fun pageUrlOf(tab: BrowserTab): String = pageUrls[tab.id] ?: ""
 
     override fun setPageUrl(tab: BrowserTab, url: String) {
+        if (blockedDestination(tab, url)) return
         pageUrls[tab.id] = url
+    }
+
+    private fun blockedDestination(tab: BrowserTab, url: String): Boolean {
+        val p = prompts[tab.id] ?: return false
+        return p.destUrl == url && p.originalUrl != url
+    }
+
+    private fun noteHistory(tab: BrowserTab, url: String) {
+        if (!BrowserUrl.isHttp(url)) return
+        val existing = tab.history.indexOf(url)
+        if (existing >= 0) {
+            tab.historyIndex = existing
+            return
+        }
+        while (tab.history.size > tab.historyIndex + 1) tab.history.removeAt(tab.history.size - 1)
+        if (tab.history.lastOrNull() != url) tab.history.add(url)
+        while (tab.history.size > 100) {
+            tab.history.removeAt(0)
+            if (tab.historyIndex > 0) tab.historyIndex--
+        }
+        tab.historyIndex = tab.history.size - 1
+    }
+
+    private fun syncFromWeb(tab: BrowserTab) {
+        val web = views[tab.id] ?: return
+        val u = web.url
+        if (!u.isNullOrBlank() && BrowserUrl.isHttp(u) && !blockedDestination(tab, u)) {
+            if (tab.url != u) tab.url = u
+            pageUrls[tab.id] = u
+        }
+        val t = web.title
+        if (!t.isNullOrBlank() && tab.title != t) tab.title = t
     }
 
     override fun onPageStartedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
         onMain {
             backGuard.settle()
             if (pickerOn) pickerOn = false
+            if (blockedDestination(tab, url)) {
+                tab.canGoBack = canBack
+                tab.canGoForward = canForward
+                return@onMain
+            }
             if (tab.url != url) {
                 tab.url = url
+                tab.showHome = false
                 tab.blocked = 0
                 tab.blockedRedirects = 0
                 tab.blockedPopups = 0
@@ -347,17 +405,20 @@ class BrowserController(private val context: Context) : BrowserHost {
                 tab.loading = true
                 tab.title = ""
             }
-            tab.canGoBack = canBack
-            tab.canGoForward = canForward
+            noteHistory(tab, url)
+            tab.canGoBack = canBack || tab.historyIndex > 0
+            tab.canGoForward = canForward || tab.historyIndex < tab.history.size - 1
         }
     }
 
     override fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
         onMain {
             backGuard.settle()
+            if (blockedDestination(tab, url)) return@onMain
             if (tab.url != url) tab.url = url
-            tab.canGoBack = canBack
-            tab.canGoForward = canForward
+            pageUrls[tab.id] = url
+            tab.canGoBack = canBack || tab.historyIndex > 0
+            tab.canGoForward = canForward || tab.historyIndex < tab.history.size - 1
             tab.loading = false
             tab.progress = 100
             if (!tab.isPrivate) {
@@ -372,9 +433,13 @@ class BrowserController(private val context: Context) : BrowserHost {
     override fun onVisited(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
         onMain {
             backGuard.settle()
-            if (url.isNotEmpty() && BrowserUrl.isHttp(url) && tab.url != url) tab.url = url
-            tab.canGoBack = canBack
-            tab.canGoForward = canForward
+            if (url.isNotEmpty() && BrowserUrl.isHttp(url) && !blockedDestination(tab, url)) {
+                if (tab.url != url) tab.url = url
+                pageUrls[tab.id] = url
+                noteHistory(tab, url)
+            }
+            tab.canGoBack = canBack || tab.historyIndex > 0
+            tab.canGoForward = canForward || tab.historyIndex < tab.history.size - 1
         }
     }
 
@@ -382,18 +447,18 @@ class BrowserController(private val context: Context) : BrowserHost {
         onMain { tab.blocked += 1 }
     }
 
-    override fun blockAd(tab: BrowserTab?, url: String, pageUrl: String, isMainFrame: Boolean, accept: String?): Boolean {
+    override fun blockAd(tab: BrowserTab?, url: String, pageUrl: String, isMainFrame: Boolean, accept: String?): AdBlocker.AdBlockHit? {
         val hit = try {
             AdBlocker.check(app, url, pageUrl, isMainFrame, accept)
         } catch (_: Throwable) {
             null
-        } ?: return false
+        } ?: return null
         try {
             AdBlocker.recordBlock(app, BrowserUrl.hostOf(pageUrl), url, hit)
         } catch (_: Throwable) {
         }
         if (tab != null) onMain { tab.blocked += 1 }
-        return true
+        return hit
     }
 
     fun setSiteAdRule(host: String, kind: AdSiteKind, action: AdSiteAction, permanent: Boolean) {
@@ -528,7 +593,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         return NavSource.HTTP_REDIRECT
     }
 
-    override fun guardPromptOpen(): Boolean = guardPrompt != null
+    override fun guardPromptOpen(tab: BrowserTab): Boolean = prompts.containsKey(tab.id)
 
     private fun destroyTempView(web: WebView) {
         tempViews.remove(web)
@@ -541,7 +606,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     override fun guardNavigation(tab: BrowserTab, toUrl: String, hasGesture: Boolean): Boolean {
-        if (guardPrompt != null) return true
+        if (prompts.containsKey(tab.id)) return true
         val from = pageUrls[tab.id] ?: tab.url ?: ""
         val state = guardState(tab)
         val now = System.currentTimeMillis()
@@ -572,7 +637,7 @@ class BrowserController(private val context: Context) : BrowserHost {
                 return false
             }
             GuardVerdict.ASK -> {
-                guardPrompt = GuardPrompt(
+                prompts[tab.id] = GuardPrompt(
                     tabId = tab.id,
                     kind = GuardKind.REDIRECT,
                     originalUrl = from,
@@ -615,7 +680,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     private fun handleMetaRefresh(tab: BrowserTab, url: String) {
-        if (guardPrompt != null) return
+        if (prompts.containsKey(tab.id)) return
         val from = pageUrls[tab.id] ?: tab.url ?: ""
         val now = System.currentTimeMillis()
         val state = guardState(tab)
@@ -640,7 +705,7 @@ class BrowserController(private val context: Context) : BrowserHost {
                 navigateTo(tab, url)
             }
             GuardVerdict.ASK -> {
-                guardPrompt = GuardPrompt(
+                prompts[tab.id] = GuardPrompt(
                     tabId = tab.id,
                     kind = GuardKind.REDIRECT,
                     originalUrl = from,
@@ -659,7 +724,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     private fun handlePopupRequest(tab: BrowserTab, url: String, userGesture: Boolean) {
-        if (guardPrompt != null) return
+        if (prompts.containsKey(tab.id)) return
         val from = pageUrls[tab.id] ?: tab.url ?: ""
         val now = System.currentTimeMillis()
         val state = guardState(tab)
@@ -684,7 +749,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         when (decision.verdict) {
             GuardVerdict.ALLOW -> newTab(tab.isPrivate, url)
             GuardVerdict.ASK -> {
-                guardPrompt = GuardPrompt(
+                prompts[tab.id] = GuardPrompt(
                     tabId = tab.id,
                     kind = GuardKind.POPUP,
                     originalUrl = from,
@@ -703,22 +768,69 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     fun allowGuardPrompt(openInCurrent: Boolean, remember: Boolean) {
-        val p = guardPrompt ?: return
-        guardPrompt = null
+        val p = guardPromptForActive() ?: return
+        prompts.remove(p.tabId)
         if (remember) GuardRules.set(app, p.originalHost, p.kind, GuardRuleAction.ALLOW, true)
         val tab = tabList.firstOrNull { it.id == p.tabId } ?: activeTab() ?: return
+        if (tab.id != activeId) activeId = tab.id
         recordHop(guardState(tab), p.destUrl, p.source)
-        if (openInCurrent) navigateTo(tab, p.destUrl) else newTab(tab.isPrivate, p.destUrl)
+        val pending = RedirectPromptFlow.pending(tab.id, p.kind, p.originalUrl, p.destUrl, p.source, p.automatic)
+        if (pending == null) {
+            loadAccepted(tab, p.destUrl)
+        } else if (openInCurrent) {
+            val action = RedirectPromptFlow.confirmCurrent(pending)
+            if (action is RedirectAction.LoadInCurrent) loadAccepted(tab, action.url)
+        } else {
+            val action = RedirectPromptFlow.confirmNewTab(pending)
+            if (action is RedirectAction.OpenInNewTab) newTab(tab.isPrivate, action.url)
+        }
         dataVersion += 1
     }
 
+    private fun loadAccepted(tab: BrowserTab, url: String) {
+        if (!BrowserUrl.isHttp(url)) return
+        val web = views[tab.id] ?: ensureView(tab)
+        applySettings(web, url)
+        pageUrls[tab.id] = url
+        tab.showHome = false
+        tab.url = url
+        tab.title = ""
+        tab.loading = true
+        noteHistory(tab, url)
+        if (attached) {
+            val parent = web.parent as? ViewGroup
+            if (parent !== container) {
+                parent?.removeView(web)
+                container?.addView(
+                    web,
+                    FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                )
+            }
+        }
+        syncVisibility()
+        web.loadUrl(url)
+        applyCookieMode()
+        saveSession()
+    }
+
     fun blockGuardPrompt(remember: Boolean) {
-        val p = guardPrompt ?: return
-        guardPrompt = null
+        val p = guardPromptForActive() ?: return
+        prompts.remove(p.tabId)
         if (remember) GuardRules.set(app, p.originalHost, p.kind, GuardRuleAction.BLOCK, true)
         val tab = tabList.firstOrNull { it.id == p.tabId }
         if (tab != null) {
             if (p.kind == GuardKind.POPUP) tab.blockedPopups += 1 else tab.blockedRedirects += 1
+            val web = views[tab.id]
+            val current = web?.url
+            if (web != null && current != null && current != p.originalUrl && BrowserUrl.isHttp(current) &&
+                BrowserUrl.isHttp(p.originalUrl)
+            ) {
+                try {
+                    web.stopLoading()
+                } catch (_: Throwable) {
+                }
+                loadAccepted(tab, p.originalUrl)
+            }
         }
         showNotice(if (p.kind == GuardKind.POPUP) "Pop-up blocked" else "Redirect blocked")
         dataVersion += 1
@@ -778,11 +890,14 @@ class BrowserController(private val context: Context) : BrowserHost {
         }
         val noise = Prefs.fingerprintNoise(app)
         val mode = Prefs.guardMode(app).name
-        val css = if (shieldOn) {
+        var css = ""
+        var scriptlets = "[]"
+        if (shieldOn) {
             try {
                 val ready = AdBlocker.engineIfReady(app)
                 if (ready != null) {
-                    AdBlocker.cosmeticCssFrom(ready, host)
+                    css = AdBlocker.cosmeticCssFrom(ready, host, page)
+                    scriptlets = AdBlocker.scriptletsJson(ready, host)
                 } else {
                     Thread {
                         try {
@@ -790,14 +905,12 @@ class BrowserController(private val context: Context) : BrowserHost {
                         } catch (_: Throwable) {
                         }
                     }.start()
-                    ""
                 }
             } catch (_: Throwable) {
-                ""
             }
-        } else ""
+        }
         try {
-            web.evaluateJavascript(BrowserScripts.pageScript(shieldOn, noise, mode, css), null)
+            web.evaluateJavascript(BrowserScripts.pageScript(shieldOn, noise, mode, css, scriptlets), null)
         } catch (_: Throwable) {
         }
     }
@@ -1017,6 +1130,8 @@ class BrowserController(private val context: Context) : BrowserHost {
         if (url != null && BrowserUrl.isHttp(url)) {
             pageUrls[tab.id] = url
             tab.loading = true
+            tab.showHome = false
+            noteHistory(tab, url)
             val web = ensureView(tab)
             applySettings(web, url)
             web.loadUrl(url)
@@ -1031,15 +1146,12 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     fun selectTab(id: String) {
         val target = tabList.firstOrNull { it.id == id } ?: return
-        if (target.showHome) target.showHome = false
-        activeId = id
-        val tab = activeTab()
-        val pendingUrl = tab?.url
-        if (tab != null && pendingUrl != null && !views.containsKey(tab.id)) {
-            val web = ensureView(tab)
-            applySettings(web, pendingUrl)
-            web.loadUrl(pendingUrl)
+        if (target.id == activeId) {
+            syncVisibility()
+            return
         }
+        activeId = id
+        syncFromWeb(target)
         syncVisibility()
         applyCookieMode()
         saveSession()
@@ -1052,7 +1164,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         views.remove(id)?.let { destroyView(it) }
         pageUrls.remove(id)
         guardStates.remove(id)
-        if (guardPrompt?.tabId == id) guardPrompt = null
+        prompts.remove(id)
         if (tabList.isEmpty()) {
             val tab = BrowserTab(UUID.randomUUID().toString(), false, null)
             tabList.add(tab)
@@ -1080,6 +1192,7 @@ class BrowserController(private val context: Context) : BrowserHost {
             fileLink(tab, url, uaOf(tab), null, null, 0L)
             return
         }
+        prompts.remove(tab.id)
         pageUrls[tab.id] = url
         recordHop(guardState(tab), url, NavSource.USER_TAP)
         tab.showHome = false
@@ -1090,6 +1203,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         tab.blockedPopups = 0
         tab.media = emptyList()
         tab.loading = true
+        noteHistory(tab, url)
         val web = ensureView(tab)
         applySettings(web, url)
         syncVisibility()
@@ -1103,12 +1217,30 @@ class BrowserController(private val context: Context) : BrowserHost {
         navigateTo(tab, url)
     }
 
+    private fun loadHistoryAt(tab: BrowserTab, index: Int) {
+        if (index !in tab.history.indices) return
+        val url = tab.history[index]
+        if (!BrowserUrl.isHttp(url)) return
+        tab.historyIndex = index
+        if (tab.id != activeId) activeId = tab.id
+        pageUrls[tab.id] = url
+        tab.showHome = false
+        tab.url = url
+        tab.title = ""
+        tab.loading = true
+        val web = ensureView(tab)
+        applySettings(web, url)
+        syncVisibility()
+        web.loadUrl(url)
+        saveSession()
+    }
+
     fun back(tab: BrowserTab): Boolean {
         if (tab.id != activeId) return true
         if (!backGuard.allow(tab.id, System.currentTimeMillis())) return true
         val web = views[tab.id]
         val hasPage = tab.url != null
-        val canGoBack = hasPage && !tab.showHome && web != null && web.canGoBack()
+        val canGoBack = hasPage && !tab.showHome && (web?.canGoBack() == true || tab.historyIndex > 0)
         return when (BrowserBack.decide(tab.showHome, hasPage, canGoBack)) {
             BackAction.GO_BACK -> {
                 if (web != null && web.canGoBack()) {
@@ -1116,6 +1248,8 @@ class BrowserController(private val context: Context) : BrowserHost {
                     web.goBack()
                     web.post { refreshNav(tab) }
                     main.postDelayed({ backGuard.settle() }, 1000L)
+                } else if (tab.historyIndex > 0) {
+                    loadHistoryAt(tab, tab.historyIndex - 1)
                 } else {
                     backGuard.settle()
                     showBrowserHome(tab)
@@ -1145,9 +1279,14 @@ class BrowserController(private val context: Context) : BrowserHost {
         if (tab.id != activeId) return
         val web = views[tab.id] ?: return
         val hasPage = tab.url != null
-        if (!BrowserBack.forwardAllowed(tab.showHome, hasPage, web.canGoForward())) return
-        web.goForward()
-        web.post { refreshNav(tab) }
+        val canForward = web.canGoForward() || tab.historyIndex < tab.history.size - 1
+        if (!BrowserBack.forwardAllowed(tab.showHome, hasPage, canForward)) return
+        if (web.canGoForward()) {
+            web.goForward()
+            web.post { refreshNav(tab) }
+        } else if (tab.historyIndex in 0 until tab.history.size - 1) {
+            loadHistoryAt(tab, tab.historyIndex + 1)
+        }
     }
 
     fun reload(tab: BrowserTab) {
@@ -1164,8 +1303,8 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     private fun refreshNav(tab: BrowserTab) {
         val web = views[tab.id] ?: return
-        tab.canGoBack = web.canGoBack()
-        tab.canGoForward = web.canGoForward()
+        tab.canGoBack = web.canGoBack() || tab.historyIndex > 0
+        tab.canGoForward = web.canGoForward() || tab.historyIndex < tab.history.size - 1
     }
 
     fun toggleShield(tab: BrowserTab) {
@@ -1224,13 +1363,21 @@ class BrowserController(private val context: Context) : BrowserHost {
         }
     }
 
-    private fun sessionTabs(): List<SessionTab> =
-        tabList.filter { !it.isPrivate && it.url != null && BrowserUrl.isHttp(it.url) }
-            .map { SessionTab(it.url ?: "", it.title) }
-
     private fun saveSession() {
         if (disposed) return
-        BrowserStore.saveSession(app, sessionTabs())
+        val saved = ArrayList<SessionTab>()
+        var selected = 0
+        for (tab in tabList) {
+            val u = tab.url
+            if (tab.isPrivate || u == null || !BrowserUrl.isHttp(u)) continue
+            if (tab.id == activeId) selected = saved.size
+            val history = tab.history.toList().ifEmpty { listOf(u) }
+            var idx = tab.historyIndex
+            if (idx !in history.indices) idx = history.indexOf(u)
+            if (idx < 0) idx = history.size - 1
+            saved.add(SessionTab(u, tab.title, history, idx))
+        }
+        BrowserStore.saveSession(app, BrowserSession(saved, selected))
     }
 
     private fun destroyView(web: WebView) {

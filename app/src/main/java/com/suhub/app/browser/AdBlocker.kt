@@ -74,7 +74,12 @@ object AdBlocker {
         val error: String
     )
 
-    data class AdBlockHit(val rule: String, val list: String, val type: String)
+    data class AdBlockHit(
+        val rule: String,
+        val list: String,
+        val type: String,
+        val redirect: RedirectResource? = null
+    )
 
     data class ListUpdateResult(
         val id: String,
@@ -91,7 +96,8 @@ object AdBlocker {
         val network: Int,
         val cosmetic: Int,
         val skipped: Int,
-        val perList: Map<String, Int>
+        val perList: Map<String, Int>,
+        val breakdown: RuleBreakdown = RuleBreakdown()
     )
 
     data class Snapshot(
@@ -297,7 +303,7 @@ object AdBlocker {
 
     fun engineCounts(context: Context): EngineCounts {
         val engine = engine(context)
-        return EngineCounts(engine.networkCount, engine.cosmeticCount, engine.skippedCount, engine.countsByList())
+        return EngineCounts(engine.networkCount, engine.cosmeticCount, engine.skippedCount, engine.countsByList(), engine.breakdown)
     }
 
     fun snapshot(context: Context): Snapshot {
@@ -363,7 +369,7 @@ object AdBlocker {
             null
         } ?: return null
         if (!hit.blocked) return null
-        return AdBlockHit(hit.rule, hit.listId, type.name)
+        return AdBlockHit(hit.rule, hit.listId, type.name, hit.redirect)
     }
 
     @Synchronized
@@ -464,15 +470,28 @@ object AdBlocker {
         return cosmeticCssFrom(engine(context), pageHost)
     }
 
-    fun cosmeticCssFrom(engine: FilterEngine, pageHost: String): String {
+    fun cosmeticCssFrom(engine: FilterEngine, pageHost: String, pageUrl: String? = null): String {
         if (pageHost.isBlank()) return ""
-        val selectors = engine.cosmeticSelectors(pageHost)
-        if (selectors.isEmpty()) return ""
+        val selectors = engine.cosmeticSelectors(pageHost, pageUrl)
+        val styles = engine.styleRulesFor(pageHost, pageUrl)
+        if (selectors.isEmpty() && styles.isEmpty()) return ""
         val sb = StringBuilder()
         for (s in selectors) {
             sb.append(s).append("{display:none!important;}")
         }
+        for (st in styles) sb.append(st)
         return sb.toString()
+    }
+
+    /** Scriptlets active for the page as a JSON array of [name, arg...] calls. */
+    fun scriptletsJson(engine: FilterEngine, pageHost: String): String {
+        val out = JSONArray()
+        for (call in engine.scriptletsFor(pageHost)) {
+            val inner = JSONArray()
+            for (part in call) inner.put(part)
+            out.put(inner)
+        }
+        return out.toString()
     }
 
     fun setEnabled(context: Context, id: String, enabled: Boolean) {
@@ -618,7 +637,7 @@ object AdBlocker {
             conn.connectTimeout = 15000
             conn.readTimeout = 30000
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "Suhub/2.7.0")
+            conn.setRequestProperty("User-Agent", "Suhub/2.8.0")
             conn.setRequestProperty("Accept-Encoding", "gzip")
             conn.setRequestProperty("Accept", "text/plain,*/*")
             if (!lastModified.isNullOrBlank()) conn.setRequestProperty("If-Modified-Since", lastModified)

@@ -222,7 +222,7 @@ class LegacyMigrator(private val dir: File, private val db: SuhubDatabase) {
                 val ok = LegacyMigration.sameHistory(repo.history(), history) &&
                     LegacyMigration.sameBookmarks(repo.bookmarks(), bookmarks) &&
                     repo.sites() == sites &&
-                    repo.session() == session
+                    repo.session().tabs.map { it.url to it.title } == session.map { it.url to it.title }
                 if (!ok) throw IllegalStateException("browser import did not verify")
                 mark("browser", "ok")
             }
