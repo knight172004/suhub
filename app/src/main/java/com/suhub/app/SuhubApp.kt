@@ -12,6 +12,7 @@ class SuhubApp : Application() {
         Engine.prepare(this)
         ScheduleWork.arm(this)
         ScheduleWork.armCleanup(this)
+        ScheduleWork.armAdLists(this)
         Thread {
             try {
                 Files.cleanOldTemp(this)

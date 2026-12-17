@@ -10,7 +10,8 @@ class BrowserBridge(
     private val onMeta: (String) -> Unit = {},
     private val onTap: (String) -> Unit = {},
     private val onPopup: (String, Boolean) -> Unit = { _, _ -> },
-    private val onMetaRefresh: (String) -> Unit = {}
+    private val onMetaRefresh: (String) -> Unit = {},
+    private val onPicked: (String) -> Unit = {}
 ) {
     @JavascriptInterface
     fun media(url: String?) {
@@ -46,5 +47,10 @@ class BrowserBridge(
     @JavascriptInterface
     fun metaRefresh(url: String?) {
         if (!url.isNullOrBlank() && url.length < 2048) onMetaRefresh(url)
+    }
+
+    @JavascriptInterface
+    fun picked(json: String?) {
+        if (!json.isNullOrBlank() && json.length < 4096) onPicked(json)
     }
 }

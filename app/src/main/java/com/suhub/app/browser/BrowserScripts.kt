@@ -1,5 +1,7 @@
 package com.suhub.app.browser
 
+import org.json.JSONObject
+
 /** Injected page scripts: cosmetic hiding, anti-detection stubs and media sniffing hooks. */
 object BrowserScripts {
 
@@ -513,18 +515,143 @@ object BrowserScripts {
   } catch (e) {}
 """
 
-    fun pageScript(shieldOn: Boolean, fingerprintNoise: Boolean = false, guardMode: String = "ASK"): String {
+    fun pageScript(
+        shieldOn: Boolean,
+        fingerprintNoise: Boolean = false,
+        guardMode: String = "ASK",
+        filterCss: String = ""
+    ): String {
         val shield = if (shieldOn) "true" else "false"
         val fp = if (fingerprintNoise) FINGERPRINT_NOISE else ""
         val mode = if (guardMode == "STRICT" || guardMode == "ALLOW" || guardMode == "ASK") guardMode else "ASK"
+        val cssBlock = if (filterCss.isNotEmpty()) {
+            "    try {\n" +
+                "      if (!document.getElementById('suhub-filter-cosmetic')) {\n" +
+                "        var fs = document.createElement('style');\n" +
+                "        fs.id = 'suhub-filter-cosmetic';\n" +
+                "        fs.textContent = " + JSONObject.quote(filterCss) + ";\n" +
+                "        (document.head || document.documentElement).appendChild(fs);\n" +
+                "      }\n" +
+                "    } catch (e) {}\n"
+        } else ""
         return "(function(){\n  var shield = " + shield + ";\n" +
             MEDIA_HOOK +
             "  if (shield) {\n" +
+            cssBlock +
             SHIELD_EXTRA +
             "  }\n" +
             GUARD_HOOK.replace("__GUARD_MODE__", "'" + mode + "'") +
             fp +
             "})();"
+    }
+
+    fun pickerScript(): String = """
+(function(){
+  try {
+    if (window.__suhubPicker && window.__suhubPicker.stop) { try { window.__suhubPicker.stop(); } catch (e0) {} }
+    var last = null;
+    var oldOutline = '';
+    var oldOffset = '';
+    function restore() {
+      if (last) {
+        try {
+          last.style.outline = oldOutline;
+          last.style.outlineOffset = oldOffset;
+        } catch (e) {}
+        last = null;
+      }
+    }
+    function highlight(el) {
+      if (!el || el === document.documentElement || el === document.body) return;
+      if (el === last) return;
+      restore();
+      last = el;
+      try {
+        oldOutline = el.style.outline || '';
+        oldOffset = el.style.outlineOffset || '';
+        el.style.outline = '2px solid #B69CFF';
+        el.style.outlineOffset = '-2px';
+      } catch (e) {}
+    }
+    function pathFor(el) {
+      if (!el || el.nodeType !== 1) return '';
+      var tag = el.tagName ? el.tagName.toLowerCase() : '';
+      if (!tag) return '';
+      if (el.id && /^[A-Za-z][A-Za-z0-9_-]*$/.test(el.id)) {
+        try {
+          if (document.querySelectorAll('#' + el.id).length === 1) return '#' + el.id;
+        } catch (e) {}
+      }
+      var cls = [];
+      try {
+        if (el.className && typeof el.className === 'string') {
+          var parts = el.className.trim().split(/\s+/);
+          for (var i = 0; i < parts.length && cls.length < 2; i++) {
+            if (/^[A-Za-z_-][A-Za-z0-9_-]*$/.test(parts[i])) cls.push(parts[i]);
+          }
+        }
+      } catch (e) {}
+      if (cls.length > 0) return tag + '.' + cls.join('.');
+      var segs = [];
+      var cur = el;
+      for (var d = 0; d < 3 && cur && cur.nodeType === 1 && cur !== document.body; d++) {
+        var index = 1;
+        var sib = cur;
+        while (sib && (sib = sib.previousElementSibling)) {
+          if (sib.tagName === cur.tagName) index++;
+        }
+        segs.unshift(cur.tagName.toLowerCase() + ':nth-of-type(' + index + ')');
+        cur = cur.parentElement;
+      }
+      return segs.length > 0 ? segs.join(' > ') : tag;
+    }
+    function onClick(e) {
+      try {
+        e.preventDefault();
+        e.stopPropagation();
+      } catch (e0) {}
+      var t = e.target;
+      if (t && t.nodeType !== 1) t = t.parentElement;
+      var sel = pathFor(t);
+      stop();
+      try { SuhubBridge.picked(JSON.stringify({ selector: sel })); } catch (e1) {}
+      return false;
+    }
+    function onMove(e) {
+      var t = e.target;
+      if (t && t.nodeType !== 1) t = t.parentElement;
+      highlight(t);
+    }
+    function onTouch(e) {
+      try {
+        if (!e.touches || e.touches.length === 0) return;
+        var t = document.elementFromPoint(e.touches[0].clientX, e.touches[0].clientY);
+        highlight(t);
+      } catch (e0) {}
+    }
+    function stop() {
+      try { document.removeEventListener('mouseover', onMove, true); } catch (e) {}
+      try { document.removeEventListener('click', onClick, true); } catch (e) {}
+      try { document.removeEventListener('touchstart', onTouch, true); } catch (e) {}
+      restore();
+      try { window.__suhubPicker = null; } catch (e) {}
+    }
+    document.addEventListener('mouseover', onMove, true);
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('touchstart', onTouch, true);
+    window.__suhubPicker = { stop: stop };
+  } catch (e) {}
+})();
+"""
+
+    fun stopPickerScript(): String =
+        "(function(){try{if(window.__suhubPicker&&window.__suhubPicker.stop)window.__suhubPicker.stop();}catch(e){}})();"
+
+    fun hideSelectorScript(selector: String): String {
+        val css = selector + "{display:none!important;}"
+        return "(function(){try{var s=document.createElement('style');s.textContent=" +
+            JSONObject.quote(css) +
+            ";(document.head||document.documentElement).appendChild(s);}catch(e){}})();"
     }
 
     fun readerScript(): String = """

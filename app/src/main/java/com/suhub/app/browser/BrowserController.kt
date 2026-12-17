@@ -71,6 +71,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     var notice by mutableStateOf<String?>(null)
     var readerPage by mutableStateOf<ReaderPage?>(null)
     var guardPrompt by mutableStateOf<GuardPrompt?>(null)
+    var pickerOn by mutableStateOf(false)
     private val guardStates = HashMap<String, TabGuard>()
     private val tempViews = HashSet<WebView>()
     private val backGuard = BackGuard()
@@ -80,6 +81,18 @@ class BrowserController(private val context: Context) : BrowserHost {
     val tabs: List<BrowserTab> get() = tabList
     override val appContext: Context get() = app
     override val hostRules: Set<String> get() = hosts
+
+    init {
+        try {
+            Thread {
+                try {
+                    AdBlocker.warm(app)
+                } catch (_: Throwable) {
+                }
+            }.start()
+        } catch (_: Throwable) {
+        }
+    }
 
     fun activeTab(): BrowserTab? = tabList.firstOrNull { it.id == activeId } ?: tabList.firstOrNull()
 
@@ -137,6 +150,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         tabList.clear()
         guardStates.clear()
         guardPrompt = null
+        pickerOn = false
         container = null
         attached = false
         try {
@@ -191,7 +205,8 @@ class BrowserController(private val context: Context) : BrowserHost {
                 onMeta = { raw -> onBridgeMeta(tab, raw) },
                 onTap = { raw -> onBridgeTap(tab, raw) },
                 onPopup = { raw, gesture -> onBridgePopup(tab, raw, gesture) },
-                onMetaRefresh = { raw -> onBridgeMetaRefresh(tab, raw) }
+                onMetaRefresh = { raw -> onBridgeMetaRefresh(tab, raw) },
+                onPicked = { raw -> onBridgePicked(tab, raw) }
             ),
             BRIDGE
         )
@@ -321,6 +336,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     override fun onPageStartedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean) {
         onMain {
             backGuard.settle()
+            if (pickerOn) pickerOn = false
             if (tab.url != url) {
                 tab.url = url
                 tab.blocked = 0
@@ -364,6 +380,112 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     override fun onBlockedRequest(tab: BrowserTab) {
         onMain { tab.blocked += 1 }
+    }
+
+    override fun blockAd(tab: BrowserTab?, url: String, pageUrl: String, isMainFrame: Boolean, accept: String?): Boolean {
+        val hit = try {
+            AdBlocker.check(app, url, pageUrl, isMainFrame, accept)
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+        try {
+            AdBlocker.recordBlock(app, BrowserUrl.hostOf(pageUrl), url, hit)
+        } catch (_: Throwable) {
+        }
+        if (tab != null) onMain { tab.blocked += 1 }
+        return true
+    }
+
+    fun setSiteAdRule(host: String, kind: AdSiteKind, action: AdSiteAction, permanent: Boolean) {
+        if (host.isBlank()) return
+        AdRules.set(app, host, kind, action, permanent)
+        dataVersion += 1
+        val what = if (kind == AdSiteKind.THIRD_PARTY) "Third-party" else "Site"
+        val how = when (action) {
+            AdSiteAction.ALLOW -> "allowed"
+            AdSiteAction.BLOCK -> "blocked"
+            AdSiteAction.DEFAULT -> "reset to default"
+        }
+        showNotice(what + " " + how + " for " + host)
+        activeTab()?.let { tab ->
+            if (BrowserUrl.hostOf(tab.url) == AdSiteRuleBook.normalizeHost(host) && tab.url != null) {
+                reload(tab)
+            }
+        }
+    }
+
+    fun resetSiteAdRules(host: String) {
+        if (host.isBlank()) return
+        AdRules.resetSite(app, host)
+        dataVersion += 1
+        showNotice("Ad rules reset for " + host)
+        activeTab()?.let { tab ->
+            if (BrowserUrl.hostOf(tab.url) == AdSiteRuleBook.normalizeHost(host) && tab.url != null) reload(tab)
+        }
+    }
+
+    fun startElementPicker(tab: BrowserTab) {
+        val url = tab.url
+        if (url == null || tab.showHome || !BrowserUrl.isHttp(url)) {
+            showNotice("Open a site first")
+            return
+        }
+        val host = BrowserUrl.hostOf(url)
+        if (!SitePerms.javaScript(app, host)) {
+            showNotice("Turn JavaScript on for this site to pick elements")
+            return
+        }
+        val web = views[tab.id]
+        if (web == null) {
+            showNotice("Page is not ready")
+            return
+        }
+        pickerOn = true
+        try {
+            web.evaluateJavascript(BrowserScripts.pickerScript(), null)
+        } catch (_: Throwable) {
+            pickerOn = false
+            showNotice("Could not start the picker")
+            return
+        }
+        showNotice("Tap an element to hide it")
+    }
+
+    fun cancelElementPicker() {
+        pickerOn = false
+        views.values.forEach { web ->
+            try {
+                web.evaluateJavascript(BrowserScripts.stopPickerScript(), null)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun onBridgePicked(tab: BrowserTab, raw: String) {
+        val selector = ElementPicker.selectorFromJson(raw)
+        val page = pageUrls[tab.id] ?: tab.url ?: ""
+        val host = BrowserUrl.hostOf(page)
+        val rule = if (selector != null) ElementPicker.ruleFor(host, selector) else null
+        onMain {
+            pickerOn = false
+            if (selector == null || rule == null) {
+                showNotice("Could not read that element")
+                return@onMain
+            }
+            val added = try {
+                AdBlocker.addCustomRule(app, rule)
+            } catch (_: Throwable) {
+                false
+            }
+            views[tab.id]?.let { web ->
+                try {
+                    web.evaluateJavascript(BrowserScripts.hideSelectorScript(selector), null)
+                } catch (_: Throwable) {
+                }
+            }
+            showNotice(if (added) "Element hidden on " + host else "Could not save the rule")
+            dataVersion += 1
+        }
     }
 
     private fun guardState(tab: BrowserTab): TabGuard = guardStates.getOrPut(tab.id) { TabGuard() }
@@ -648,11 +770,34 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     override fun injectPageScripts(web: WebView, tab: BrowserTab) {
         val page = pageUrls[tab.id] ?: tab.url ?: ""
-        val shieldOn = Prefs.isShieldOn(app, BrowserUrl.hostOf(page))
+        val host = BrowserUrl.hostOf(page)
+        val shieldOn = try {
+            AdBlocker.blockingOnFor(app, host)
+        } catch (_: Throwable) {
+            Prefs.isShieldOn(app, host)
+        }
         val noise = Prefs.fingerprintNoise(app)
         val mode = Prefs.guardMode(app).name
+        val css = if (shieldOn) {
+            try {
+                val ready = AdBlocker.engineIfReady(app)
+                if (ready != null) {
+                    AdBlocker.cosmeticCssFrom(ready, host)
+                } else {
+                    Thread {
+                        try {
+                            AdBlocker.warm(app)
+                        } catch (_: Throwable) {
+                        }
+                    }.start()
+                    ""
+                }
+            } catch (_: Throwable) {
+                ""
+            }
+        } else ""
         try {
-            web.evaluateJavascript(BrowserScripts.pageScript(shieldOn, noise, mode), null)
+            web.evaluateJavascript(BrowserScripts.pageScript(shieldOn, noise, mode, css), null)
         } catch (_: Throwable) {
         }
     }

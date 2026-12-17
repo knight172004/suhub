@@ -11,6 +11,9 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.suhub.app.browser.AdBlocker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /**
@@ -21,6 +24,7 @@ import java.util.concurrent.TimeUnit
 object ScheduleWork {
     private const val START = "suhub-scheduled-start"
     private const val CLEANUP = "suhub-cleanup"
+    private const val ADLISTS = "suhub-adlists"
 
     /** Arms the next scheduled start, or cancels it when the schedule is off. */
     fun arm(context: Context) {
@@ -54,6 +58,19 @@ object ScheduleWork {
         } catch (_: Throwable) {
         }
     }
+
+    /** Weekly refresh of the enabled ad filter lists. */
+    fun armAdLists(context: Context) {
+        val app = context.applicationContext
+        try {
+            val request = PeriodicWorkRequestBuilder<AdListUpdateWorker>(7L, TimeUnit.DAYS)
+                .setInitialDelay(2L, TimeUnit.HOURS)
+                .build()
+            WorkManager.getInstance(app)
+                .enqueueUniquePeriodicWork(ADLISTS, ExistingPeriodicWorkPolicy.KEEP, request)
+        } catch (_: Throwable) {
+        }
+    }
 }
 
 /** Starts the queue at the set time when something is waiting, then arms the next day. */
@@ -84,6 +101,21 @@ class ScheduledStartWorker(appContext: Context, params: WorkerParameters) : Coro
             ScheduleWork.arm(app)
         } catch (t: Throwable) {
             ErrorLog.record(app, "schedule", t)
+        }
+        return Result.success()
+    }
+}
+
+/** Downloads the enabled filter lists when they are missing or older than a week. */
+class AdListUpdateWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext
+        try {
+            withContext(Dispatchers.IO) {
+                AdBlocker.updateDue(app)
+            }
+        } catch (t: Throwable) {
+            ErrorLog.record(app, "adlists", t)
         }
         return Result.success()
     }

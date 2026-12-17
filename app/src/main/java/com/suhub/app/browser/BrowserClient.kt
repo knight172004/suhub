@@ -5,7 +5,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.suhub.app.Prefs
 import java.io.ByteArrayInputStream
 import java.util.Locale
 
@@ -21,6 +20,7 @@ interface BrowserHost {
     fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onVisited(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onBlockedRequest(tab: BrowserTab)
+    fun blockAd(tab: BrowserTab?, url: String, pageUrl: String, isMainFrame: Boolean, accept: String?): Boolean
     fun onMediaFound(tab: BrowserTab, item: MediaItem, pageUrl: String)
     fun injectPageScripts(web: WebView, tab: BrowserTab)
     fun fileLink(tab: BrowserTab, url: String, userAgent: String, disposition: String?, mime: String?, length: Long)
@@ -58,13 +58,9 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         if (pageHost.isNotEmpty() && !SitePerms.images(host.appContext, pageHost) && isImageRequest(request, url)) {
             return empty()
         }
-        val rules = host.hostRules
-        if (Prefs.isShieldOn(host.appContext, pageHost) && rules.isNotEmpty()) {
-            val accept = header(request.requestHeaders, "Accept")
-            if (Blocker.isBlocked(url, true, rules, request.isForMainFrame, accept)) {
-                if (tab != null) host.onBlockedRequest(tab)
-                return empty()
-            }
+        val accept = header(request.requestHeaders, "Accept")
+        if (host.blockAd(tab, url, pageUrl, request.isForMainFrame, accept)) {
+            return empty()
         }
         return null
     }

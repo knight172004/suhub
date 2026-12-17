@@ -35,6 +35,7 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit, onOpenBrowser:
         Text(text = "Tools", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(Tokens.Space16.dp))
         ToolsCentreCard(onOpenBrowser = onOpenBrowser)
+        AdBlockerCard()
         EngineCard()
         StorageCard()
         FileToolsCard()

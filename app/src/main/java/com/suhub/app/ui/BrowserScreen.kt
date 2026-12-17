@@ -117,7 +117,9 @@ fun BrowserScreen() {
     }
 
     BackHandler {
-        if (controller.guardPrompt != null) {
+        if (controller.pickerOn) {
+            controller.cancelElementPicker()
+        } else if (controller.guardPrompt != null) {
             controller.blockGuardPrompt(false)
         } else if (editing) {
             editing = false
@@ -290,6 +292,18 @@ fun BrowserScreen() {
                         menuOpen = false
                         overlay = "cookies"
                     })
+                    DropdownMenuItem(text = { Text("Ad blocker") }, onClick = {
+                        menuOpen = false
+                        overlay = "adblock"
+                    })
+                    DropdownMenuItem(
+                        text = { Text("Pick element to hide") },
+                        onClick = {
+                            menuOpen = false
+                            active?.let { controller.startElementPicker(it) }
+                        },
+                        enabled = active?.url != null && !active.showHome
+                    )
                     DropdownMenuItem(text = { Text("Site info") }, onClick = {
                         menuOpen = false
                         overlay = "sites"
@@ -304,7 +318,7 @@ fun BrowserScreen() {
 
         if (active != null && active.url != null && !active.showHome) {
             val host = BrowserUrl.hostOf(active.url)
-            val shieldOn = Prefs.isShieldOn(context, host)
+            val shieldOn = com.suhub.app.browser.AdBlocker.blockingOnFor(context, host)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -312,7 +326,7 @@ fun BrowserScreen() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
-                    onClick = { controller.toggleShield(active) },
+                    onClick = { overlay = "adblock" },
                     contentPadding = PaddingValues(horizontal = Tokens.Space8.dp, vertical = 0.dp),
                     modifier = Modifier.height(32.dp)
                 ) {
@@ -362,6 +376,22 @@ fun BrowserScreen() {
             )
         }
 
+        if (controller.pickerOn) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Tokens.Space20.dp, vertical = Tokens.Space4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Tap an element to hide it", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = { controller.cancelElementPicker() },
+                    contentPadding = PaddingValues(horizontal = Tokens.Space8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(32.dp)
+                ) { Text("Cancel", fontSize = 12.sp) }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -401,6 +431,9 @@ fun BrowserScreen() {
             }
             if (overlay == "sites") {
                 SitePermsOverlay(controller) { overlay = "" }
+            }
+            if (overlay == "adblock") {
+                AdBlockerDashboard(controller) { overlay = "" }
             }
             if (overlay == "browser_settings") {
                 BrowserSettingsOverlay(controller) { overlay = "" }

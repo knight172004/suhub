@@ -24,6 +24,7 @@ class BootReceiver : BroadcastReceiver() {
         try {
             Queue.init(app)
             ScheduleWork.armCleanup(app)
+            ScheduleWork.armAdLists(app)
             val statuses = Queue.snapshot().tasks.map { it.status }
             // Starting a data-sync foreground service from boot is blocked on Android 15+, and on
             // 12+ needs the battery exemption: without both, leave a notice instead.

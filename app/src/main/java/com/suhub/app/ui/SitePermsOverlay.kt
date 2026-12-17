@@ -29,6 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.Tokens
+import com.suhub.app.browser.AdRules
+import com.suhub.app.browser.AdSiteAction
+import com.suhub.app.browser.AdSiteKind
 import com.suhub.app.browser.BrowserController
 import com.suhub.app.browser.BrowserUrl
 import com.suhub.app.browser.CookieTools
@@ -135,6 +138,52 @@ fun SitePermsOverlay(controller: BrowserController, onClose: () -> Unit) {
                                     controller.resetAllGuardRules()
                                     version += 1
                                 }) { Text("Reset all rules") }
+                            }
+                            Spacer(Modifier.height(Tokens.Space8.dp))
+                            Text("Ad blocking", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            val siteAd = remember(stamp, activeHost, version) {
+                                AdRules.summary(context, activeHost, AdSiteKind.SITE)
+                            }
+                            val thirdPartyAd = remember(stamp, activeHost, version) {
+                                AdRules.summary(context, activeHost, AdSiteKind.THIRD_PARTY)
+                            }
+                            Text("Site: " + siteAd, fontSize = 13.sp)
+                            Text("Third-party: " + thirdPartyAd, fontSize = 13.sp)
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = {
+                                    controller.setSiteAdRule(activeHost, AdSiteKind.SITE, AdSiteAction.ALLOW, !temporary)
+                                    version += 1
+                                }) { Text("Allow ads") }
+                                TextButton(onClick = {
+                                    controller.setSiteAdRule(activeHost, AdSiteKind.SITE, AdSiteAction.BLOCK, !temporary)
+                                    version += 1
+                                }) { Text("Block site") }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = {
+                                    controller.setSiteAdRule(activeHost, AdSiteKind.SITE, AdSiteAction.DEFAULT, !temporary)
+                                    version += 1
+                                }) { Text("Default site") }
+                                TextButton(onClick = {
+                                    controller.resetSiteAdRules(activeHost)
+                                    version += 1
+                                }) { Text("Reset ad rules") }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = {
+                                    controller.setSiteAdRule(activeHost, AdSiteKind.THIRD_PARTY, AdSiteAction.ALLOW, !temporary)
+                                    version += 1
+                                }) { Text("Allow 3rd-party") }
+                                TextButton(onClick = {
+                                    controller.setSiteAdRule(activeHost, AdSiteKind.THIRD_PARTY, AdSiteAction.BLOCK, !temporary)
+                                    version += 1
+                                }) { Text("Block 3rd-party") }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = {
+                                    controller.setSiteAdRule(activeHost, AdSiteKind.THIRD_PARTY, AdSiteAction.DEFAULT, !temporary)
+                                    version += 1
+                                }) { Text("Default 3rd-party") }
                             }
                         }
                     }
