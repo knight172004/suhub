@@ -145,14 +145,27 @@ class MediaDetectTest {
         assertEquals(MediaDetect.REFUSE_DRM, widevine)
         val aes = MediaDetect.refusalFor("https://cdn.test/x.m3u8", "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"")
         assertEquals("", aes)
-        assertEquals(MediaDetect.REFUSE_AUTH, MediaDetect.refusalFor("https://cdn.test/x.mp4", "", 401))
-        assertEquals(MediaDetect.REFUSE_AUTH, MediaDetect.refusalFor("https://cdn.test/x.mp4", "", 403))
-        assertEquals(MediaDetect.REFUSE_EXPIRED, MediaDetect.refusalFor("https://cdn.test/x.mp4", "", 404))
-        assertEquals(MediaDetect.REFUSE_EXPIRED, MediaDetect.refusalFor("https://cdn.test/x.mp4", "", 410))
+        assertEquals("", MediaDetect.refusalFor("https://cdn.test/x.mp4", "", 401))
+        assertEquals("", MediaDetect.refusalFor("https://cdn.test/x.mp4", "", 403))
+        assertEquals("", MediaDetect.refusalFor("https://cdn.test/x.mp4", "", 404))
+        assertEquals("", MediaDetect.refusalFor("https://cdn.test/x.mp4", "", 410))
+        assertEquals("", MediaDetect.refusalFor("https://cdn.test/master.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8", 403))
         assertEquals(MediaDetect.REFUSE_UNSUPPORTED, MediaDetect.refusalFor("blob:https://site.test/123"))
         assertEquals(MediaDetect.REFUSE_UNSUPPORTED, MediaDetect.refusalFor("rtsp://host/live"))
         assertEquals(MediaDetect.REFUSE_UNSUPPORTED, MediaDetect.refusalFor("https://cdn.test/live.isml"))
         assertEquals("", MediaDetect.refusalFor("https://cdn.test/x.mp4"))
+    }
+
+    @Test
+    fun statusLabelsAreSpecific() {
+        assertEquals("Downloadable", MediaDetect.statusLabel("", ""))
+        assertEquals("Login required", MediaDetect.statusLabel(MediaDetect.REFUSE_AUTH, ""))
+        assertEquals("Session expired", MediaDetect.statusLabel(MediaDetect.REFUSE_EXPIRED, ""))
+        assertEquals("Unavailable manifest", MediaDetect.statusLabel(MediaDetect.REFUSE_MANIFEST, ""))
+        assertEquals("Unavailable manifest", MediaDetect.statusLabel(MediaDetect.REFUSE_NOT_STREAM, ""))
+        assertEquals("Unsupported stream", MediaDetect.statusLabel(MediaDetect.REFUSE_UNSUPPORTED, ""))
+        assertEquals("DRM protected", MediaDetect.statusLabel(MediaDetect.REFUSE_DRM, ""))
+        assertEquals("DRM protected", MediaDetect.statusLabel("", MediaDetect.REFUSE_DRM))
     }
 
     @Test

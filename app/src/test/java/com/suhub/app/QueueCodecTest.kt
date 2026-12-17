@@ -30,6 +30,7 @@ class QueueCodecTest {
                     userAgent = "Agent/1",
                     cookie = "sid=1",
                     cookieHost = "example.com",
+                    authHeaders = """{"host":"example.com","h":[{"n":"Authorization","v":"Bearer abc"}]}""",
                     direct = false,
                     fallbackUrl = "https://cdn.example.com/v.mp4"
                 ),
@@ -61,6 +62,13 @@ class QueueCodecTest {
         val restored = QueueCodec.decode(QueueCodec.encode(QueueState(tasks = listOf(task))))
         assertEquals(task, restored.tasks[0])
         assertEquals(Checksum.RESULT_OK, restored.tasks[0].checksum)
+    }
+
+    @Test
+    fun decodeOldTaskWithoutAuthHeadersStaysEmpty() {
+        val raw = """{"paused":false,"tasks":[{"id":"a","url":"https://a","mode":"VIDEO","status":"QUEUED"}]}"""
+        val state = QueueCodec.decode(raw)
+        assertEquals("", state.tasks[0].authHeaders)
     }
 
     @Test

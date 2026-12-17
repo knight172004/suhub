@@ -3,6 +3,7 @@ package com.suhub.app
 import android.content.Context
 import com.suhub.app.browser.BrowserUrl
 import com.suhub.app.browser.HeaderScope
+import com.suhub.app.browser.MediaAuth
 import com.suhub.app.browser.MediaClassifier
 import java.io.File
 import java.io.FileOutputStream
@@ -130,15 +131,7 @@ object DirectDownloader {
                     }
                     return
                 }
-                val message = when (t) {
-                    is SocketTimeoutException -> "Connection timed out"
-                    else -> (t.message ?: "Download failed")
-                        .lineSequence()
-                        .firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                        .ifBlank { "Download failed" }
-                }
+                val message = DownloadErrors.message(t.message, timedOut = t is SocketTimeoutException)
                 Queue.update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
                 }
@@ -367,6 +360,9 @@ object DirectDownloader {
         if (range != null) conn.setRequestProperty("Range", range)
         val scoped = HeaderScope.cookieFor(task.cookieHost, task.url, task.cookie)
         if (scoped.isNotBlank()) conn.setRequestProperty("Cookie", scoped)
+        MediaAuth.headersFor(task.authHeaders, task.url).forEach { (name, value) ->
+            conn.setRequestProperty(name, value)
+        }
         connections[key] = conn
         return conn
     }

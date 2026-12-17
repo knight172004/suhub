@@ -6,7 +6,7 @@ import androidx.compose.runtime.Composable
 fun AboutCard() {
     SectionCard("About") {
         InfoLine("App", "Suhub")
-        InfoLine("Version", "2.5.0")
+        InfoLine("Version", "2.6.0")
         InfoLine("Engine", "yt-dlp + ffmpeg")
     }
 }

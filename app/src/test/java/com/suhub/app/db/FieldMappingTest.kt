@@ -47,6 +47,7 @@ class FieldMappingTest {
             userAgent = "Agent/1",
             cookie = "sid=1",
             cookieHost = "example.com",
+            authHeaders = """{"host":"example.com","h":[{"n":"Authorization","v":"Bearer abc"}]}""",
             direct = false,
             fallbackUrl = "https://cdn.example.com/v.mp4",
             audioContainer = "m4a",
@@ -65,6 +66,7 @@ class FieldMappingTest {
         assertTrue(FakeCrypto.sealed(row.referer))
         assertTrue(FakeCrypto.sealed(row.userAgent))
         assertTrue(FakeCrypto.sealed(row.cookie))
+        assertTrue(FakeCrypto.sealed(row.authHeaders))
         assertEquals("example.com", row.cookieHost)
         assertNotEquals("https://example.com/v", row.url)
         assertEquals(task, row.toTask())

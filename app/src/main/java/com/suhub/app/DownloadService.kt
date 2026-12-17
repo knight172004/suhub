@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.suhub.app.browser.HeaderScope
+import com.suhub.app.browser.MediaAuth
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
@@ -244,6 +245,9 @@ class DownloadService : Service() {
             if (task.referer.isNotBlank()) request.addOption("--referer", task.referer)
             val pageCookie = HeaderScope.cookieFor(task.cookieHost, task.url, task.cookie)
             if (pageCookie.isNotBlank()) request.addOption("--add-header", "Cookie: " + pageCookie)
+            MediaAuth.headersFor(task.authHeaders, task.url).forEach { (name, value) ->
+                request.addOption("--add-header", name + ": " + value)
+            }
 
             val templateQuality = task.quality.ifBlank {
                 if (task.mode == Mode.AUDIO) "audio" else "video"
@@ -397,16 +401,7 @@ class DownloadService : Service() {
                     }
                     return
                 }
-                val raw = (t.message ?: "Download failed").replace("ERROR: ", "")
-                val message = if (raw.contains("timed out", true) || raw.contains("timeout", true)) {
-                    "Connection timed out"
-                } else {
-                    raw.lineSequence()
-                        .firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                        .ifBlank { "Download failed" }
-                }
+                val message = DownloadErrors.message(t.message)
                 Queue.update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
                 }

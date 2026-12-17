@@ -41,6 +41,7 @@ class LegacyRowsTest {
                 fileName = "v.mp4",
                 sizeBytes = 4200,
                 cookie = "sid=abc",
+                authHeaders = """{"host":"example.com","h":[{"n":"Authorization","v":"Bearer abc"}]}""",
                 referer = "https://example.com/watch",
                 userAgent = "Agent/1",
                 cookieHost = "example.com",
@@ -70,6 +71,7 @@ class LegacyRowsTest {
         assertEquals(listOf(0, 1), rows.map { it.position })
         assertTrue(FakeCrypto.sealed(rows[0].url))
         assertTrue(FakeCrypto.sealed(rows[0].cookie))
+        assertTrue(FakeCrypto.sealed(rows[0].authHeaders))
         assertTrue(FakeCrypto.sealed(rows[0].referer))
         assertEquals("sid=abc", FakeCrypto.open(rows[0].cookie))
         assertEquals("example.com", rows[0].cookieHost)

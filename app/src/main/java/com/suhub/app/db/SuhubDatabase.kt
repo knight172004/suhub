@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
@@ -20,10 +22,18 @@ import kotlinx.coroutines.runBlocking
         PlaylistEntity::class,
         PlaylistItemEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class SuhubDatabase : RoomDatabase() {
+    companion object {
+        /** Adds the sealed host-scoped session headers column without touching existing rows. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE queue_tasks ADD COLUMN authHeaders TEXT NOT NULL DEFAULT ''")
+            }
+        }
+    }
     abstract fun queueDao(): QueueTaskDao
     abstract fun kvDao(): KvDao
     abstract fun historyDao(): DownloadHistoryDao
@@ -54,10 +64,13 @@ object SuhubDb {
         return db
     }
 
+    private fun builder(app: Context): SuhubDatabase = Room.databaseBuilder(app, SuhubDatabase::class.java, NAME)
+        .addMigrations(SuhubDatabase.MIGRATION_1_2)
+        .fallbackToDestructiveMigration()
+        .build()
+
     private fun open(app: Context): SuhubDatabase {
-        val db = Room.databaseBuilder(app, SuhubDatabase::class.java, NAME)
-            .fallbackToDestructiveMigration()
-            .build()
+        val db = builder(app)
         return try {
             runBlocking(Dispatchers.IO) { db.kvDao().get("opened") }
             db
@@ -70,9 +83,7 @@ object SuhubDb {
                 app.deleteDatabase(NAME)
             } catch (_: Throwable) {
             }
-            Room.databaseBuilder(app, SuhubDatabase::class.java, NAME)
-                .fallbackToDestructiveMigration()
-                .build()
+            builder(app)
         }
     }
 }

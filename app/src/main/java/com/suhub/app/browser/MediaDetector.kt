@@ -44,6 +44,7 @@ data class DetectedResource(
     val userAgent: String = "",
     val cookie: String = "",
     val cookieHost: String = "",
+    val authHeaders: String = "",
     val drm: String = "",
     val refusal: String = "",
     val addedAt: Long = 0L
@@ -78,11 +79,14 @@ object MediaDetector {
 
     private val worker = Executors.newSingleThreadExecutor()
     private val fetched: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val authByUrl = ConcurrentHashMap<String, String>()
 
     fun isEnabled(context: Context, host: String): Boolean =
         Prefs.browserDetect(context) && SitePerms.detect(context, host)
 
     /** Every request the browser makes: recorded for the network screen, and real media becomes resources. */
+    fun authFor(url: String): String = authByUrl[url].orEmpty()
+
     fun onRequest(
         context: Context,
         url: String,
@@ -91,12 +95,18 @@ object MediaDetector {
         pageTitle: String,
         isPrivate: Boolean,
         blockedHosts: Set<String>,
-        userAgent: String
+        userAgent: String,
+        headers: Map<String, String>? = null
     ) {
         if (!BrowserUrl.isHttp(url)) return
         val app = context.applicationContext
         val site = BrowserUrl.hostOf(pageUrl)
         if (site.isEmpty()) return
+        val capturedAuth = if (isPrivate) "" else MediaAuth.capture(headers, url)
+        if (capturedAuth.isNotBlank()) {
+            if (authByUrl.size > 300) authByUrl.clear()
+            authByUrl[url] = capturedAuth
+        }
         if (MediaClassifier.isHlsSegment(url)) return
         val host = BrowserUrl.hostOf(url)
         val ad = MediaDetect.isAdOrTracker(url, host, blockedHosts)
@@ -105,9 +115,9 @@ object MediaDetector {
         if (ad) return
         if (!isEnabled(app, site)) return
         if (kind != null && (kind == ResourceKind.VIDEO || kind == ResourceKind.AUDIO)) {
-            addResourceStart(app, url, pageUrl, pageTitle, kind, MediaDetect.originFor(url), isPrivate, userAgent)
+            addResourceStart(app, url, pageUrl, pageTitle, kind, MediaDetect.originFor(url), isPrivate, userAgent, capturedAuth)
         } else if (kind == null && MediaDetect.isLikelyMediaRequest(url, accept)) {
-            scheduleVerify(app, url, pageUrl, pageTitle, null, MediaDetect.originFor(url), isPrivate, userAgent)
+            scheduleVerify(app, url, pageUrl, pageTitle, null, MediaDetect.originFor(url), isPrivate, userAgent, authHeaders = capturedAuth)
         }
     }
 
@@ -263,9 +273,10 @@ object MediaDetector {
         kind: ResourceKind,
         origin: ResourceOrigin,
         isPrivate: Boolean,
-        userAgent: String
+        userAgent: String,
+        authHeaders: String = ""
     ) {
-        val res = buildResource(app, url, pageUrl, pageTitle, kind, origin, isPrivate, userAgent)
+        val res = buildResource(app, url, pageUrl, pageTitle, kind, origin, isPrivate, userAgent, authHeaders)
         addOrUpdate(res)
         if (MediaDetect.isManifest(url)) {
             scheduleManifest(app, res)
@@ -282,13 +293,15 @@ object MediaDetector {
         kind: ResourceKind,
         origin: ResourceOrigin,
         isPrivate: Boolean,
-        userAgent: String
+        userAgent: String,
+        authHeaders: String = ""
     ): DetectedResource {
         val cookie = if (isPrivate) "" else try {
             CookieManager.getInstance().getCookie(url).orEmpty()
         } catch (_: Throwable) {
             ""
         }
+        val auth = if (isPrivate) "" else authHeaders.ifBlank { authByUrl[url].orEmpty() }
         val fileName = MediaClassifier.nameOf(url)
         val title = if (pageTitle.isBlank()) fileName else pageTitle.trim() + " · " + fileName
         return DetectedResource(
@@ -306,6 +319,7 @@ object MediaDetector {
             userAgent = userAgent,
             cookie = cookie,
             cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(url) else "",
+            authHeaders = auth,
             refusal = MediaDetect.refusalFor(url),
             addedAt = System.currentTimeMillis()
         )
@@ -327,6 +341,9 @@ object MediaDetector {
                 sizeBytes = if (res.sizeBytes > 0L) res.sizeBytes else old.sizeBytes,
                 drm = res.drm.ifBlank { old.drm },
                 refusal = res.refusal.ifBlank { old.refusal },
+                cookie = res.cookie.ifBlank { old.cookie },
+                cookieHost = res.cookieHost.ifBlank { old.cookieHost },
+                authHeaders = res.authHeaders.ifBlank { old.authHeaders },
                 addedAt = old.addedAt
             )
             _resources.value = ArrayList(current).also { it[index] = merged }
@@ -402,13 +419,14 @@ object MediaDetector {
         isPrivate: Boolean,
         userAgent: String,
         durationSec: Long = 0L,
-        resolution: String = ""
+        resolution: String = "",
+        authHeaders: String = ""
     ) {
         if (!fetched.add("verify:" + url)) return
         if (verifyCount.incrementAndGet() > MAX_VERIFY) return
         worker.execute {
             try {
-                val base = buildResource(app, url, pageUrl, pageTitle, hint ?: ResourceKind.VIDEO, origin, isPrivate, userAgent)
+                val base = buildResource(app, url, pageUrl, pageTitle, hint ?: ResourceKind.VIDEO, origin, isPrivate, userAgent, authHeaders)
                 val probe = probeCandidate(base) ?: return@execute
                 val declared = hint ?: probe.sniffKind
                 val kind = MediaDetect.verifiedKind(declared, probe.contentType) ?: probe.sniffKind ?: return@execute
@@ -420,7 +438,7 @@ object MediaDetector {
                     MediaDetect.formatOf(url).isNotBlank() -> MediaDetect.formatOf(url)
                     else -> MediaDetect.formatFromMime(probe.contentType)
                 }
-                val res = buildResource(app, url, pageUrl, pageTitle, kind, origin, isPrivate, userAgent).copy(
+                val res = buildResource(app, url, pageUrl, pageTitle, kind, origin, isPrivate, userAgent, authHeaders).copy(
                     format = format,
                     sizeBytes = probe.sizeBytes,
                     durationSec = durationSec,
@@ -547,12 +565,7 @@ object MediaDetector {
             conn.requestMethod = "GET"
             applyHeaders(conn, res)
             val status = conn.responseCode
-            if (status == 401 || status == 403) {
-                return ManifestProbe(ManifestInfo(refusal = MediaDetect.REFUSE_AUTH), 0L)
-            }
-            if (status == 404 || status == 410) {
-                return ManifestProbe(ManifestInfo(refusal = MediaDetect.REFUSE_EXPIRED), 0L)
-            }
+            // Inconclusive probe: the engine will try with the page's captured session headers.
             if (status !in 200..299) return null
             val contentType = conn.contentType.orEmpty().lowercase(Locale.US)
             val text = conn.inputStream.use { readLimited(it) }
@@ -561,12 +574,21 @@ object MediaDetector {
                 return ManifestProbe(ManifestInfo(refusal = MediaDetect.REFUSE_NOT_STREAM), 0L)
             }
             val trimmed = text.trimStart()
-            val info = when {
+            if (trimmed.isEmpty()) {
+                return ManifestProbe(ManifestInfo(refusal = MediaDetect.REFUSE_MANIFEST), 0L)
+            }
+            var info = when {
                 MediaDetect.isHls(res.url) || contentType.contains("mpegurl") || trimmed.startsWith("#EXTM3U") ->
                     MediaDetect.parseHls(text, res.url)
                 MediaDetect.isDash(res.url) || contentType.contains("dash+xml") || text.contains("<MPD", ignoreCase = true) ->
                     MediaDetect.parseDash(text, res.url)
                 else -> MediaDetect.parseHls(text, res.url)
+            }
+            if (info.refusal == MediaDetect.REFUSE_UNSUPPORTED) {
+                info = info.copy(refusal = MediaDetect.REFUSE_MANIFEST)
+            }
+            if (info.refusal.isBlank() && info.drm.isBlank() && info.variants.isEmpty() && info.durationSec == 0L) {
+                info = info.copy(refusal = MediaDetect.REFUSE_MANIFEST)
             }
             val refusal = when {
                 info.refusal.isNotBlank() -> info.refusal
@@ -683,6 +705,8 @@ object MediaDetector {
         val cookie = live.ifBlank { res.cookie }
         val scoped = HeaderScope.cookieFor(res.cookieHost, res.url, cookie)
         if (scoped.isNotBlank()) conn.setRequestProperty("Cookie", scoped)
+        val auth = res.authHeaders.ifBlank { authByUrl[res.url].orEmpty() }
+        MediaAuth.headersFor(auth, res.url).forEach { (name, value) -> conn.setRequestProperty(name, value) }
     }
 
     /** Re-reads a refused link with the page's current cookies after the page was reloaded. */
@@ -693,8 +717,16 @@ object MediaDetector {
         } catch (_: Throwable) {
             ""
         }
-        val fresh = res.copy(cookie = live.ifBlank { res.cookie }, refusal = "", drm = "")
+        val freshAuth = authByUrl[res.url].orEmpty()
+        val keepDrm = res.drm.isNotBlank()
+        val fresh = res.copy(
+            cookie = live.ifBlank { res.cookie },
+            authHeaders = freshAuth.ifBlank { res.authHeaders },
+            refusal = if (keepDrm) res.drm else "",
+            drm = res.drm
+        )
         updateId(id) { fresh }
+        fetched.remove("verify:" + res.url)
         fetched.remove("manifest:" + res.url)
         fetched.remove("head:" + res.url)
         val app = context.applicationContext
@@ -710,6 +742,7 @@ object MediaDetector {
         _resources.value = emptyList()
         _requests.value = emptyList()
         fetched.clear()
+        authByUrl.clear()
         verifyCount.set(0)
     }
 
@@ -806,6 +839,7 @@ object MediaDetector {
                     userAgent = r.userAgent,
                     cookie = r.cookie,
                     cookieHost = r.cookieHost,
+                    authHeaders = r.authHeaders,
                     direct = !stream,
                     quality = quality,
                     createdAt = now

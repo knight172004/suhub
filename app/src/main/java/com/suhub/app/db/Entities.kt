@@ -27,6 +27,7 @@ data class QueueTaskEntity(
     val userAgent: String,
     val cookie: String,
     val cookieHost: String,
+    val authHeaders: String,
     val direct: Boolean,
     val fallbackUrl: String?,
     val audioContainer: String,

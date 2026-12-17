@@ -75,6 +75,7 @@ object BrowserDownloads {
             userAgent = userAgent,
             cookie = cookie,
             cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(item.url) else "",
+            authHeaders = if (tab.isPrivate) "" else MediaDetector.authFor(item.url),
             direct = direct
         )
         val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)

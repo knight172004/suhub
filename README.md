@@ -45,14 +45,17 @@ Suhub is an Android video and audio downloader built on yt-dlp and ffmpeg, with 
 - Search engine choice: Google, Bing, DuckDuckGo, Startpage, Yandex or YouTube
 - Ad blocker: bundled host list, path and query rules, cosmetic hiding of ad slots and anti-adblock overlays, and script stubs so pages do not detect the blocker
 - Per-site shield toggle with a blocked-request counter for the page
-- Media detection on pages: MP4, WEBM, HLS and DASH streams, MP3 and M4A (up to 40 items per page), each queued with the page's Referer, user agent and cookies
+- Redirect and pop-up protection: Strict, Ask before redirecting and Allow modes; classification of script, meta-refresh, HTTP and javascript redirects and pop-ups; per-site temporary (30 minutes) and permanent allow/block rules; blocked counters and a blocked notice
+- Smart back and home fallback: Back walks the active tab history, then shows Suhub's start page with the tab kept alive; Forward stays off at home
+- Media detection on pages: verified video (MP4, WEBM, MKV, MOV, HLS, DASH), audio (MP3, M4A, AAC, FLAC, OGG, Opus), content images and other files; ignores SVG icons, logos, thumbnails and tracking pixels; up to 250 resources; HLS master and DASH manifest parsing with quality variants and separate audio tracks; network inspection per site; per-site detection switch; multi-select and batch queue with folder and file name; expired-link refresh
+- Authenticated HLS and browser session downloads (2.6.0): the WebView session's cookies, Referer, User-Agent and host-scoped authorization headers are carried into every media queue task, sealed at rest and never sent to unrelated hosts or logged; the HLS/DASH master manifest is re-checked with the current session and qualities appear when it is readable; specific statuses Login required, Session expired, Unavailable manifest, Unsupported stream and DRM protected replace the generic verdict, with Refresh Link retrying through the page session; a 401/403 probe never marks a page media link not downloadable, and Download stays disabled unless the item is genuinely accessible; credentials come only from the page's own authorized session and DRM, paywalls and access controls are never bypassed
 - Direct file links (mp4, mp3, zip, pdf, apk or Content-Disposition responses) queued straight for HTTP download
 
 ### Library and player
 
 - Library with Video and Audio sections, file count, search, and sorting by newest, oldest, largest or name
 - Row actions: play, open with another app, share, rename and delete
-- Built-in player on AndroidX Media3: play and pause, seek slider, ±10 seconds, playback speed from 0.5x to 2x, subtitle track picker, full screen with landscape, picture in picture where supported, resume position, and next or previous through the played list
+- Built-in player on AndroidX Media3: background audio with media session, play and pause, seek slider, ±10 seconds, playback speed from 0.25x to 4x, multiple audio tracks, external subtitles with delay, sleep timer, A-B repeat, gestures, picture in picture where supported, resume position, next or previous through the played list, and playlists
 
 ### Tools
 
@@ -61,7 +64,12 @@ Suhub is an Android video and audio downloader built on yt-dlp and ffmpeg, with 
 - Download options: speed limit, fragments, Wi-Fi only, export links and import links
 - Filename template card with live example and reset
 - Download history card
-- Settings: light theme, search engine, embed subtitles, subtitle languages
+- Settings: theme (system, light, dark, true black, wallpaper colour), search engine, embed subtitles, subtitle languages
+- More tools: link analyzer, video metadata inspector, file hash generator, archive extractor, batch URL importer, storage analyzer, private file manager, QR scanner, app lock, color/format inspector, error log, privacy wipe
+- Room database for queue, history, browser data, session and playlists with one-time import from the old JSON files
+- Background work through WorkManager, crash/error log, scheduled queue start, reliable background download option
+- Vault encryption at rest for private files, queue links, cookies and headers; clear private data with a decision list
+- Share target: shared links and HTML, shared text files (links queued), shared files saved as-is, and tapped links open in the browser
 - About card with the app version and engine
 
 ## Install

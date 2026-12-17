@@ -288,7 +288,7 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                             selected = emptySet()
                         }
                     },
-                    enabled = selected.isNotEmpty(),
+                    enabled = visible.any { it.id in selected && it.downloadable },
                     modifier = Modifier.height(Tokens.Button.dp)
                 ) { Text("Download") }
                 note?.let { text ->
@@ -380,7 +380,7 @@ private fun ResourceRow(
                     )
                     val facts = ArrayList<String>()
                     facts.add(res.kind.label)
-                    facts.add(if (res.downloadable) "Downloadable" else "Not downloadable")
+                    facts.add(MediaDetect.statusLabel(res.refusal, res.drm))
                     if (res.format.isNotBlank()) facts.add(res.format)
                     if (res.resolution.isNotBlank()) facts.add(res.resolution)
                     if (res.durationSec > 0L) facts.add(Format.duration(res.durationSec))
@@ -408,9 +408,16 @@ private fun ResourceRow(
             if (reason.isNotBlank()) {
                 Spacer(Modifier.height(Tokens.Space4.dp))
                 Text(reason, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                if (res.refusal == MediaDetect.REFUSE_AUTH || res.refusal == MediaDetect.REFUSE_EXPIRED) {
-                    TextButton(onClick = onRetry) { Text("Refresh link") }
-                }
+            }
+            val canRefresh = res.refusal == MediaDetect.REFUSE_AUTH ||
+                res.refusal == MediaDetect.REFUSE_EXPIRED ||
+                res.refusal == MediaDetect.REFUSE_MANIFEST ||
+                res.refusal == MediaDetect.REFUSE_NOT_STREAM ||
+                res.drm.isNotBlank() ||
+                res.format == "HLS" ||
+                res.format == "DASH"
+            if (canRefresh) {
+                TextButton(onClick = onRetry) { Text("Refresh link") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space4.dp)) {
                 if (res.variants.isNotEmpty()) {

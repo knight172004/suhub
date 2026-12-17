@@ -24,6 +24,8 @@ data class Task(
     val userAgent: String = "",
     val cookie: String = "",
     val cookieHost: String = "",
+    /** Host-scoped authorization headers captured from the browser session, sealed at rest. */
+    val authHeaders: String = "",
     val direct: Boolean = false,
     val fallbackUrl: String? = null,
     val audioContainer: String = "mp3",

@@ -37,11 +37,12 @@ data class ManifestInfo(
 
 /** Pure JVM media detection: classification, page extraction, HLS/DASH parsing, ad and DRM rules. */
 object MediaDetect {
-    const val REFUSE_DRM = "Protected by DRM. Suhub identifies it and never bypasses it."
-    const val REFUSE_AUTH = "This link needs the site's login. Sign in on the page, then refresh."
-    const val REFUSE_EXPIRED = "This link expired or is no longer available. Refresh the page and play it again."
-    const val REFUSE_NOT_STREAM = "The site returned a web page instead of a stream. Sign in or refresh, then play it again."
-    const val REFUSE_UNSUPPORTED = "This stream type is not supported."
+    const val REFUSE_DRM = "DRM protected: Suhub identifies it and never bypasses it."
+    const val REFUSE_AUTH = "Login required: sign in on the page, then refresh."
+    const val REFUSE_EXPIRED = "Session expired: refresh the page and play it again."
+    const val REFUSE_MANIFEST = "Unavailable manifest: the site did not return a readable playlist."
+    const val REFUSE_NOT_STREAM = REFUSE_MANIFEST
+    const val REFUSE_UNSUPPORTED = "Unsupported stream."
 
     private val videoExts = setOf("mp4", "m4v", "webm", "mkv", "mov", "3gp", "ts", "avi", "flv")
     private val audioExts = setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "weba")
@@ -579,14 +580,29 @@ object MediaDetect {
         }
     }
 
+    /**
+     * A link seen on the page is downloadable through the engine with the page's session
+     * headers. A bare probe answer such as 401/403 never makes it not downloadable; only DRM
+     * markers, unsupported schemes/containers and a verified unreadable manifest refuse.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun refusalFor(url: String, manifestText: String = "", httpStatus: Int = 0): String {
         val lower = url.trim().lowercase(Locale.US)
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return REFUSE_UNSUPPORTED
         if (extensionOf(url) in unsupportedExts) return REFUSE_UNSUPPORTED
-        if (httpStatus == 401 || httpStatus == 403) return REFUSE_AUTH
-        if (httpStatus == 404 || httpStatus == 410) return REFUSE_EXPIRED
         if (drmReason(manifestText).isNotEmpty()) return REFUSE_DRM
         return ""
+    }
+
+    /** Short status shown on the media row instead of a generic Not downloadable. */
+    fun statusLabel(refusal: String, drm: String): String = when {
+        refusal == REFUSE_AUTH -> "Login required"
+        refusal == REFUSE_EXPIRED -> "Session expired"
+        refusal == REFUSE_MANIFEST || refusal == REFUSE_NOT_STREAM -> "Unavailable manifest"
+        refusal == REFUSE_UNSUPPORTED -> "Unsupported stream"
+        drm.isNotBlank() || refusal.contains("DRM", ignoreCase = true) -> "DRM protected"
+        refusal.isBlank() -> "Downloadable"
+        else -> "Not downloadable"
     }
 
     fun hasExpiringParams(url: String): Boolean {

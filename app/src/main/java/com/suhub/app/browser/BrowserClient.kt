@@ -47,7 +47,8 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
                     tab.title,
                     tab.isPrivate,
                     host.hostRules,
-                    host.userAgentFor(tab)
+                    host.userAgentFor(tab),
+                    request.requestHeaders
                 )
             } catch (_: Throwable) {
             }
