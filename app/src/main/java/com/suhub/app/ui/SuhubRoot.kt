@@ -2,6 +2,9 @@ package com.suhub.app.ui
 
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.CircleShape
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,6 +61,8 @@ import com.suhub.app.AppLock
 import com.suhub.app.NotifPermission
 import com.suhub.app.Playback
 import com.suhub.app.Prefs
+import com.suhub.app.Queue
+import com.suhub.app.TaskStatus
 import com.suhub.app.ShareHandoff
 import com.suhub.app.browser.BrowserHandoff
 import com.suhub.app.R
@@ -83,6 +88,8 @@ fun SuhubRoot() {
     var tabIndex by rememberSaveable { mutableStateOf(0) }
     var play by remember { mutableStateOf<PlayRequest?>(null) }
     val nowPlaying by Playback.nowPlaying.collectAsState()
+    val queueState by Queue.state.collectAsState()
+    val activeDownloads = queueState.tasks.count { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
     val shared by ShareHandoff.pending.collectAsState()
     val viewUrl by ShareHandoff.view.collectAsState()
     LaunchedEffect(shared) {
@@ -131,7 +138,10 @@ fun SuhubRoot() {
                                 onStop = { Playback.stop(context) }
                             )
                         }
-                        SuhubBottomBar(tabs = tabs, selected = tabIndex, onSelect = { tabIndex = it })
+                        // In the browser tab its own editable toolbar is the only bottom bar.
+                        if (tabIndex != 2) {
+                            SuhubBottomBar(tabs = tabs, selected = tabIndex, badgeCount = activeDownloads, onSelect = { tabIndex = it })
+                        }
                     }
                 }
             ) { padding ->
@@ -150,7 +160,8 @@ fun SuhubRoot() {
                     val playOne: (com.suhub.app.Task) -> Unit = { task ->
                         play = PlayRequest(listOf(task.toPlayerItem()), 0, System.nanoTime())
                     }
-                    when (tabIndex) {
+                    val render: @Composable (Int) -> Unit = { index ->
+                    when (index) {
                         0 -> HomeScreen(
                             onOpenBrowser = { tabIndex = 2 },
                             onOpenBrowserUrl = openUrl,
@@ -180,6 +191,14 @@ fun SuhubRoot() {
                                 tabIndex = 2
                             }
                         )
+                    }
+                    }
+                    if (motionOn) {
+                        Crossfade(targetState = tabIndex, animationSpec = tween(220), label = "main_tabs") { index ->
+                            render(index)
+                        }
+                    } else {
+                        render(tabIndex)
                     }
                 }
             }
@@ -292,7 +311,7 @@ private fun MiniPlayerStrip(
 
 /** A floating pill bar detached from the bottom edge, with the active tab highlighted. */
 @Composable
-private fun SuhubBottomBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
+private fun SuhubBottomBar(tabs: List<TabItem>, selected: Int, badgeCount: Int, onSelect: (Int) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -353,6 +372,24 @@ private fun SuhubBottomBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1
                             )
+                        }
+                        if (index == 1 && badgeCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = Tokens.Space4.dp, end = Tokens.Space8.dp)
+                                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (badgeCount > 9) "9+" else badgeCount.toString(),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }

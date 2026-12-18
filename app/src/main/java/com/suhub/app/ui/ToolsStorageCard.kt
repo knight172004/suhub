@@ -163,8 +163,8 @@ fun StorageCard() {
             InfoLine("App size", Files.human(appSize))
             InfoLine("Cache size", Files.human(cacheSize))
             InfoLine("Temp files", Files.human(tempSize))
-            InfoLine("Orphan files", orphanCount.toString() + " · " + Files.human(orphanBytes))
-            InfoLine("Old logs", logCount.toString() + " · " + Files.human(logBytes))
+            InfoLine("Orphan files", if (orphanCount == 0) "None" else orphanCount.toString() + " · " + Files.human(orphanBytes))
+            InfoLine("Old logs", if (logCount == 0) "None" else logCount.toString() + " · " + Files.human(logBytes))
         }
         Spacer(Modifier.height(Tokens.Space8.dp))
         Button(

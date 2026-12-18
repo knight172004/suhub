@@ -280,7 +280,12 @@ object Prefs {
     /** The buttons actually shown in the bottom toolbar, in order. */
     fun browserToolbar(context: Context): List<String> {
         val enabled = store(context).getString(KEY_TOOLBAR, null)?.let { csv(it) } ?: return BrowserLayout.defaultToolbar
-        return BrowserLayout.normalize(enabled, BrowserLayout.toolbarChoices)
+        val clean = BrowserLayout.normalize(enabled, BrowserLayout.toolbarChoices)
+        // The 3.0 default duplicated the top bar; move it to the minimal 3.1.1 bar once.
+        val oldDefault = listOf("home", "tabs", "search", "downloads", "menu")
+        val olderDefault = listOf("apps", "home", "downloads")
+        if (clean == oldDefault || clean == olderDefault) return BrowserLayout.defaultToolbar
+        return clean
     }
 
     fun setBrowserToolbar(context: Context, ids: List<String>) {

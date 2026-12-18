@@ -7,7 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -85,6 +88,7 @@ import com.suhub.app.ShareHandoff
 import com.suhub.app.SharedItem
 import com.suhub.app.SubtitleChoices
 import com.suhub.app.Task
+import com.suhub.app.TaskStatus
 import com.suhub.app.Thumbs
 import com.suhub.app.Tokens
 import com.suhub.app.Urls
@@ -132,6 +136,18 @@ fun HomeScreen(
     val engineState by Engine.state.collectAsState()
     val ffmpegReady by Engine.ffmpegReady.collectAsState()
     val motion = Motion.enabled(context)
+    val queueState by Queue.state.collectAsState()
+    val doneTasks = remember(queueState.tasks) {
+        queueState.tasks
+            .filter { it.status == TaskStatus.DONE }
+            .sortedByDescending { if (it.finishedAt > 0L) it.finishedAt else it.createdAt }
+    }
+    val recentDownloads = doneTasks.take(3)
+    val activeDownloads = queueState.tasks.count { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+    var homeFree by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(queueState.tasks.size) {
+        homeFree = withContext(Dispatchers.IO) { Files.freeBytes(app) }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -505,10 +521,23 @@ fun HomeScreen(
                 shape = RoundedCornerShape(Tokens.Radius16.dp)
             ) { Text("Download") }
 
-            if (justQueued) {
+            val queuedMessage = if (queuedCount > 1) "Added $queuedCount items" else "Added to downloads"
+            if (motion) {
+                AnimatedVisibility(
+                    visible = justQueued,
+                    enter = fadeIn() + scaleIn(initialScale = 0.94f),
+                    exit = fadeOut()
+                ) {
+                    Text(
+                        text = queuedMessage,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = Tokens.Space8.dp)
+                    )
+                }
+            } else if (justQueued) {
                 Spacer(Modifier.height(Tokens.Space8.dp))
-                val message = if (queuedCount > 1) "Added $queuedCount items" else "Added to downloads"
-                Text(message, color = MaterialTheme.colorScheme.primary)
+                Text(queuedMessage, color = MaterialTheme.colorScheme.primary)
             }
 
             duplicateNote?.let { message ->
@@ -545,6 +574,22 @@ fun HomeScreen(
                 ) {
                     val label = activeFormat?.label ?: "Best quality"
                     Text("Format: $label")
+                }
+            }
+            Spacer(Modifier.height(Tokens.Space20.dp))
+            QuickStatsRow(active = activeDownloads, done = doneTasks.size, free = homeFree?.let { Files.human(it) })
+            if (recentDownloads.isNotEmpty()) {
+                Spacer(Modifier.height(Tokens.Space16.dp))
+                Text(
+                    text = "Recent downloads",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                recentDownloads.forEach { task ->
+                    RecentDownloadRow(task = task, onOpen = { Files.open(context, task) })
+                    Spacer(Modifier.height(Tokens.Space8.dp))
                 }
             }
             Spacer(Modifier.height(Tokens.Space24.dp))
@@ -676,5 +721,79 @@ private fun clipboardLink(cm: android.content.ClipboardManager, context: Context
         Urls.first(parts.joinToString(" ")).orEmpty()
     } catch (_: Throwable) {
         ""
+    }
+}
+
+@Composable
+private fun QuickStatsRow(active: Int, done: Int, free: String?) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(Tokens.Space12.dp),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
+        ) {
+            HomeStat("Active", active.toString(), Modifier.weight(1f))
+            HomeStat("Completed", done.toString(), Modifier.weight(1f))
+            HomeStat("Free space", free ?: "...", Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun HomeStat(label: String, value: String, modifier: Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun RecentDownloadRow(task: Task, onOpen: () -> Unit) {
+    val name = task.fileName.ifBlank { task.title.ifBlank { task.url } }
+    val ext = name.substringAfterLast('.', "").lowercase()
+    val type = if (ext.isNotEmpty() && ext.length <= 6) ext else "file"
+    val size = if (task.sizeBytes > 0L) Files.human(task.sizeBytes) else "—"
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = Tokens.Space16.dp, end = Tokens.Space8.dp, top = Tokens.Space8.dp, bottom = Tokens.Space8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = type + " · " + size,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(onClick = onOpen) { Text("Open") }
+        }
     }
 }

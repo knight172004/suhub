@@ -142,6 +142,16 @@ object MediaClassifier {
         return cd.contains("attachment") || cd.contains("filename=") || cd.contains("filename*=")
     }
 
+    /** A file link with no extension behind octet-stream or a download response still counts. */
+    fun isDirectFile(url: String, contentDisposition: String?, mime: String?): Boolean {
+        if (isDirectFile(url, contentDisposition)) return true
+        val m = mime?.substringBefore(';')?.trim()?.lowercase(Locale.US) ?: return false
+        if (m == "application/octet-stream" || m == "binary/octet-stream" || m == "application/force-download") return true
+        if (m.startsWith("video/") || m.startsWith("audio/")) return true
+        return m == "application/pdf" || m == "application/zip" || m == "application/x-zip-compressed" ||
+            m == "application/vnd.android.package-archive"
+    }
+
     fun fileName(disposition: String?, url: String): String {
         val fromHeader = fromDisposition(disposition)
         if (fromHeader.isNotBlank()) return fromHeader

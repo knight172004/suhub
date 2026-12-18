@@ -16,6 +16,7 @@ interface BrowserHost {
     fun pageUrlOf(tab: BrowserTab): String
     fun setPageUrl(tab: BrowserTab, url: String)
     fun guardNavigation(tab: BrowserTab, toUrl: String, hasGesture: Boolean): Boolean
+    fun maybeDownload(tab: BrowserTab, url: String, userAgent: String, gesture: Boolean): Boolean
     fun guardPromptOpen(tab: BrowserTab): Boolean
     fun onPageStartedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
     fun onPageFinishedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
@@ -129,6 +130,7 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         }
         if (tab != null) {
             if (host.guardNavigation(tab, url, gesture)) return true
+            if (host.maybeDownload(tab, url, view?.settings?.userAgentString ?: "", gesture)) return true
             host.setPageUrl(tab, url)
             host.applySiteSettings(view, url)
         }

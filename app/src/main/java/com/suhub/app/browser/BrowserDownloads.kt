@@ -51,6 +51,7 @@ object BrowserDownloads {
         }
         Queue.addAll(fresh)
         DownloadService.start(context)
+        DownloadFeed.started(fresh.first())
         notice("Added " + fresh.size + " to downloads")
     }
 
@@ -87,6 +88,7 @@ object BrowserDownloads {
         }
         Queue.add(task)
         DownloadService.start(context)
+        DownloadFeed.started(task)
         notice("Downloading video from page")
     }
 
@@ -123,6 +125,7 @@ object BrowserDownloads {
         }
         Queue.addAll(fresh)
         DownloadService.start(context)
+        DownloadFeed.started(fresh.first())
         notice("Saving " + fresh.size + " image" + (if (fresh.size == 1) "" else "s"))
     }
 
@@ -136,7 +139,7 @@ object BrowserDownloads {
         length: Long,
         notice: (String) -> Unit
     ) {
-        if (!MediaClassifier.isDirectFile(url, disposition)) return
+        if (!MediaClassifier.isDirectFile(url, disposition, mime)) return
         val cookie = if (tab.isPrivate) "" else try {
             CookieManager.getInstance().getCookie(url) ?: ""
         } catch (_: Throwable) {
@@ -155,6 +158,7 @@ object BrowserDownloads {
             userAgent = userAgent,
             cookie = cookie,
             cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(url) else "",
+            authHeaders = if (tab.isPrivate) "" else MediaDetector.authFor(url),
             direct = true
         )
         val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
@@ -164,6 +168,7 @@ object BrowserDownloads {
         }
         Queue.add(task)
         DownloadService.start(context)
+        DownloadFeed.started(task)
         notice("Added to downloads")
     }
 
@@ -182,6 +187,7 @@ object BrowserDownloads {
         }
         Queue.add(task)
         DownloadService.start(context)
+        DownloadFeed.started(task)
         notice("Added to downloads")
     }
 

@@ -32,6 +32,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,6 +76,7 @@ import com.suhub.app.SpeedLimit
 import com.suhub.app.Task
 import com.suhub.app.TaskStatus
 import com.suhub.app.Tokens
+import com.suhub.app.Trash
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,6 +95,35 @@ fun DownloadsScreen(
     var optionsOpen by remember { mutableStateOf(false) }
     var optionsNote by remember { mutableStateOf<String?>(null) }
     var folderLabel by remember { mutableStateOf(Files.downloadFolderLabel(context)) }
+    val snackbar = remember { SnackbarHostState() }
+    var pendingDelete by remember { mutableStateOf<Task?>(null) }
+    val deleteWithUndo: (Task) -> Unit = { task ->
+        scope.launch {
+            val entry = withContext(Dispatchers.IO) { Trash.put(app, task) }
+            Queue.remove(task.id)
+            if (entry != null) {
+                val result = snackbar.showSnackbar(
+                    message = "Moved to trash",
+                    actionLabel = "Undo",
+                    withDismissAction = false,
+                    duration = SnackbarDuration.Long
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    val saved = withContext(Dispatchers.IO) { Trash.restore(app, entry.id) }
+                    if (saved != null) {
+                        Queue.add(
+                            task.copy(
+                                fileUri = saved.uri,
+                                fileName = saved.name,
+                                sizeBytes = saved.size,
+                                status = TaskStatus.DONE
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -195,6 +229,7 @@ fun DownloadsScreen(
         lastFinished = finishedCount
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -282,11 +317,34 @@ fun DownloadsScreen(
                 } else {
                     null
                 }
-                DoneRow(task = task, onPlay = playAction)
+                DoneRow(task = task, onPlay = playAction, onDelete = { pendingDelete = task })
                 Spacer(Modifier.height(Tokens.Space12.dp))
             }
         }
         Spacer(Modifier.height(Tokens.Space24.dp))
+    }
+        SnackbarHost(
+            hostState = snackbar,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(Tokens.Space8.dp)
+        )
+    }
+
+    pendingDelete?.let { task ->
+        val name = task.fileName.ifBlank { task.title.ifBlank { task.url } }
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Move to trash?") },
+            text = { Text(name + " will be removed. You can undo for 24 hours.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    deleteWithUndo(task)
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Cancel") }
+            }
+        )
     }
 
     if (optionsOpen) {
@@ -596,8 +654,12 @@ private fun SpeedChart(samples: List<Long>) {
 }
 
 @Composable
-private fun DoneRow(task: Task, onPlay: (() -> Unit)?) {
+private fun DoneRow(task: Task, onPlay: (() -> Unit)?, onDelete: () -> Unit) {
     val context = LocalContext.current
+    val display = task.fileName.ifBlank { task.title.ifBlank { task.url } }
+    val ext = display.substringAfterLast('.', "").lowercase()
+    val type = if (ext.isNotEmpty() && ext.length <= 6) ext else "file"
+    val size = if (task.sizeBytes > 0L) Files.human(task.sizeBytes) else "—"
     Card(
         shape = RoundedCornerShape(Tokens.Radius20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -605,14 +667,14 @@ private fun DoneRow(task: Task, onPlay: (() -> Unit)?) {
     ) {
         Column(Modifier.fillMaxWidth().padding(Tokens.Space12.dp)) {
             Text(
-                text = task.title,
+                text = display,
                 style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(Tokens.Space4.dp))
             Text(
-                text = (if (task.fileName.isNotBlank()) task.fileName else task.url) + " · " + Files.human(task.sizeBytes),
+                text = type + " · " + size,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -644,10 +706,7 @@ private fun DoneRow(task: Task, onPlay: (() -> Unit)?) {
                 }
                 TextButton(onClick = { Files.open(context, task) }) { Text("Open") }
                 TextButton(onClick = { Files.share(context, task) }) { Text("Share") }
-                TextButton(onClick = {
-                    Files.deleteFile(context, task)
-                    Queue.remove(task.id)
-                }) { Text("Delete") }
+                TextButton(onClick = onDelete) { Text("Delete") }
             }
         }
     }

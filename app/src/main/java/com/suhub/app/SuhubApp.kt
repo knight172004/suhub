@@ -20,6 +20,11 @@ class SuhubApp : Application() {
             } catch (t: Throwable) {
                 ErrorLog.record(this, "cleanup", t)
             }
+            try {
+                Trash.purge(this)
+            } catch (t: Throwable) {
+                ErrorLog.record(this, "trash", t)
+            }
         }.start()
     }
 

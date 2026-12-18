@@ -23,12 +23,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.suhub.app.Playlist
 import com.suhub.app.Playlists
 import com.suhub.app.Task
@@ -54,6 +60,9 @@ fun PlaylistsScreen(
     var openId by remember { mutableStateOf<String?>(null) }
     var renameId by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var confirmDeleteId by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
     val byId = remember(tasks) { tasks.associateBy { it.id } }
 
     fun itemsOf(playlist: Playlist): List<PlayerItem> = playlist.itemIds.mapNotNull { id ->
@@ -62,6 +71,7 @@ fun PlaylistsScreen(
     }
 
     val open = openId?.let { id -> playlists.firstOrNull { it.id == id } }
+    Box(Modifier.fillMaxSize()) {
     if (open != null) {
         LazyColumn(
             modifier = Modifier
@@ -101,8 +111,7 @@ fun PlaylistsScreen(
                         renameText = open.name
                     }) { Text("Rename") }
                     TextButton(onClick = {
-                        onChange(Playlists.remove(playlists, open.id))
-                        openId = null
+                        confirmDeleteId = open.id
                     }) { Text("Delete") }
                 }
                 Spacer(Modifier.height(Tokens.Space8.dp))
@@ -140,7 +149,16 @@ fun PlaylistsScreen(
                                 )
                             }
                             TextButton(onClick = {
-                                onChange(Playlists.removeItem(playlists, open.id, task.id))
+                                val prev = playlists
+                                onChange(Playlists.removeItem(prev, open.id, task.id))
+                                scope.launch {
+                                    val r = snackbar.showSnackbar(
+                                        message = "Removed from playlist",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Long
+                                    )
+                                    if (r == SnackbarResult.ActionPerformed) onChange(prev)
+                                }
                             }) { Text("Remove") }
                         }
                     }
@@ -221,7 +239,7 @@ fun PlaylistsScreen(
                                     renameText = playlist.name
                                 }) { Text("Rename") }
                                 TextButton(onClick = {
-                                    onChange(Playlists.remove(playlists, playlist.id))
+                                    confirmDeleteId = playlist.id
                                 }) { Text("Delete") }
                             }
                         }
@@ -230,6 +248,39 @@ fun PlaylistsScreen(
             }
             item { Spacer(Modifier.height(Tokens.Space24.dp)) }
         }
+    }
+        SnackbarHost(
+            hostState = snackbar,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(Tokens.Space8.dp)
+        )
+    }
+
+    confirmDeleteId?.let { id ->
+        val target = playlists.firstOrNull { it.id == id }
+        AlertDialog(
+            onDismissRequest = { confirmDeleteId = null },
+            title = { Text("Delete playlist?") },
+            text = { Text((target?.name ?: "This playlist") + " will be deleted. Your downloaded files stay on the phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val prev = playlists
+                    confirmDeleteId = null
+                    if (openId == id) openId = null
+                    onChange(Playlists.remove(prev, id))
+                    scope.launch {
+                        val r = snackbar.showSnackbar(
+                            message = "Playlist deleted",
+                            actionLabel = "Undo",
+                            duration = SnackbarDuration.Long
+                        )
+                        if (r == SnackbarResult.ActionPerformed) onChange(prev)
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteId = null }) { Text("Cancel") }
+            }
+        )
     }
 
     renameId?.let { id ->

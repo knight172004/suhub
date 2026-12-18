@@ -14,8 +14,11 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.suhub.app.Tokens
 
@@ -134,10 +137,10 @@ private val SuhubShapes = Shapes(
     small = RoundedCornerShape(Tokens.Radius12.dp),
     medium = RoundedCornerShape(Tokens.Radius20.dp),
     large = RoundedCornerShape(Tokens.Radius28.dp),
-    extraLarge = RoundedCornerShape(32.dp),
-    largeIncreased = RoundedCornerShape(32.dp),
-    extraLargeIncreased = RoundedCornerShape(40.dp),
-    extraExtraLarge = RoundedCornerShape(48.dp)
+    extraLarge = RoundedCornerShape(Tokens.Radius28.dp),
+    largeIncreased = RoundedCornerShape(Tokens.Radius28.dp),
+    extraLargeIncreased = RoundedCornerShape(32.dp),
+    extraExtraLarge = RoundedCornerShape(36.dp)
 )
 
 private fun isNight(context: Context): Boolean =
@@ -169,7 +172,11 @@ fun SuhubTheme(mode: String = ThemeMode.DARK, motion: Boolean = true, content: @
         colorScheme = scheme,
         motionScheme = if (motion) MotionScheme.expressive() else MotionScheme.standard(),
         shapes = SuhubShapes,
-        typography = Typography(),
-        content = content
-    )
+        typography = Typography()
+    ) {
+        // Suhub is English only: keep every screen, dialog and menu left-to-right on any phone language.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            content()
+        }
+    }
 }

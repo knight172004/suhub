@@ -27,6 +27,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +64,10 @@ import com.suhub.app.Renames
 import com.suhub.app.Task
 import com.suhub.app.TaskStatus
 import com.suhub.app.Tokens
+import com.suhub.app.Trash
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,6 +96,37 @@ fun LibraryScreen(
     var createDialog by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var pdfUri by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var pendingDelete by remember { mutableStateOf<Task?>(null) }
+    val deleteWithUndo: (Task) -> Unit = { task ->
+        scope.launch {
+            val app = context.applicationContext
+            val entry = withContext(Dispatchers.IO) { Trash.put(app, task) }
+            Queue.remove(task.id)
+            if (entry != null) {
+                val result = snackbar.showSnackbar(
+                    message = "Moved to trash",
+                    actionLabel = "Undo",
+                    withDismissAction = false,
+                    duration = SnackbarDuration.Long
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    val saved = withContext(Dispatchers.IO) { Trash.restore(app, entry.id) }
+                    if (saved != null) {
+                        Queue.add(
+                            task.copy(
+                                fileUri = saved.uri,
+                                fileName = saved.name,
+                                sizeBytes = saved.size,
+                                status = TaskStatus.DONE
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     val done = state.tasks.filter { it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
     val all = remember(done) { Library.files(done) }
@@ -131,6 +171,7 @@ fun LibraryScreen(
         return
     }
 
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -282,6 +323,7 @@ fun LibraryScreen(
                             moveTarget = file.task
                         },
                         onPdf = { uri -> pdfUri = uri },
+                        onDelete = { pendingDelete = file.task },
                         selectMode = selectMode,
                         selected = selected.contains(file.task.id),
                         onToggleSelect = {
@@ -297,6 +339,29 @@ fun LibraryScreen(
             }
         }
         item { Spacer(Modifier.height(Tokens.Space24.dp)) }
+    }
+        SnackbarHost(
+            hostState = snackbar,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(Tokens.Space8.dp)
+        )
+    }
+
+    pendingDelete?.let { task ->
+        val name = task.fileName.ifBlank { task.title.ifBlank { task.url } }
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Move to trash?") },
+            text = { Text(name + " will be removed. You can undo for 24 hours.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    deleteWithUndo(task)
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Cancel") }
+            }
+        )
     }
 
     if (createDialog) {
@@ -372,6 +437,7 @@ private fun LibraryRow(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onPdf: (String) -> Unit = {},
+    onDelete: () -> Unit = {},
     selectMode: Boolean = false,
     selected: Boolean = false,
     onToggleSelect: () -> Unit = {}
@@ -474,8 +540,7 @@ private fun LibraryRow(
                         text = { Text("Delete") },
                         onClick = {
                             menu = false
-                            Files.deleteFile(context, task)
-                            Queue.remove(task.id)
+                            onDelete()
                         }
                     )
                 }

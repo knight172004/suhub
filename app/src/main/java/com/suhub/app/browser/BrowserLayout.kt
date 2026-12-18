@@ -8,13 +8,13 @@ package com.suhub.app.browser
 object BrowserLayout {
     /** Every button the bottom toolbar can show, in picker order. */
     val toolbarChoices = listOf(
-        "home", "tabs", "search", "downloads", "menu", "back", "forward",
+        "apps", "home", "tabs", "search", "downloads", "menu", "back", "forward",
         "newtab", "refresh", "bookmarks", "history", "reader", "translate",
         "settings", "adblock"
     )
 
-    /** What a fresh install shows: home, tabs, search, downloads, menu. */
-    val defaultToolbar = listOf("home", "tabs", "search", "downloads", "menu")
+    /** What a fresh install shows: back, forward (reload while loading), home, tab count, menu. */
+    val defaultToolbar = listOf("back", "forward", "home", "tabs", "menu")
 
     /** Every item the overflow menu can show, in default order. */
     val menuChoices = listOf(
@@ -23,7 +23,7 @@ object BrowserLayout {
         "blockads", "blockscripts", "blockimages", "shield", "bookmarks",
         "history", "bookmark", "reader", "offline", "desktop", "detect",
         "detected", "media", "network", "pdf", "settings", "savedpages",
-        "cookies", "adblock", "pick", "siteinfo", "customize", "closetab"
+        "cookies", "adblock", "pick", "siteinfo", "customize", "closetab", "apps"
     )
 
     /** Gesture actions that can be assigned. */
@@ -98,7 +98,7 @@ object BrowserLayout {
     }
 
     val toolbarLabels = mapOf(
-        "home" to "Home", "tabs" to "Tabs", "search" to "Search", "downloads" to "Downloads",
+        "apps" to "Suhub tabs", "home" to "Home", "tabs" to "Tabs", "search" to "Search", "downloads" to "Downloads",
         "menu" to "Menu", "back" to "Back", "forward" to "Forward", "newtab" to "New tab",
         "refresh" to "Refresh", "bookmarks" to "Bookmarks", "history" to "History",
         "reader" to "Reader", "translate" to "Translate", "settings" to "Settings", "adblock" to "Ad blocker"
@@ -117,7 +117,7 @@ object BrowserLayout {
         "media" to "Media on this page", "network" to "Network requests", "pdf" to "Open PDF file",
         "settings" to "Browser settings", "savedpages" to "Saved pages", "cookies" to "Cookies",
         "adblock" to "Ad blocker", "pick" to "Pick element to hide", "siteinfo" to "Site info",
-        "customize" to "Customize browser", "closetab" to "Close tab"
+        "customize" to "Customize browser", "closetab" to "Close tab", "apps" to "Suhub tabs"
     )
 
     fun toolbarLabel(id: String): String = toolbarLabels[id] ?: id

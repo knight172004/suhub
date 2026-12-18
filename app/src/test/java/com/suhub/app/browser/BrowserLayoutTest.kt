@@ -22,9 +22,10 @@ class BrowserLayoutTest {
     }
 
     @Test
-    fun freshInstallDefaultsAreHomeTabsSearchDownloadsMenu() {
+    fun freshInstallDefaultsAreMinimalWithSuhubTabsFirst() {
+        assertEquals(listOf("back", "forward", "home", "tabs", "menu"), BrowserLayout.defaultToolbar)
         val out = BrowserLayout.withDefaults(BrowserLayout.defaultToolbar, choices, BrowserLayout.defaultToolbar)
-        assertEquals(BrowserLayout.defaultToolbar, out.take(5))
+        assertEquals(BrowserLayout.defaultToolbar, out.take(BrowserLayout.defaultToolbar.size))
         assertEquals(choices.size, out.size)
         assertTrue(out.containsAll(BrowserLayout.defaultToolbar))
     }

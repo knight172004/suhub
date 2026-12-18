@@ -27,6 +27,9 @@ import androidx.compose.runtime.setValue
 import com.suhub.app.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -632,6 +635,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     override fun guardNavigation(tab: BrowserTab, toUrl: String, hasGesture: Boolean): Boolean {
+        if (approvedOnce.remove(toUrl)) return false
         if (prompts.containsKey(tab.id)) return true
         val from = pageUrls[tab.id] ?: tab.url ?: ""
         val state = guardState(tab)
@@ -1128,6 +1132,103 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     private fun uaOf(tab: BrowserTab): String = views[tab.id]?.settings?.userAgentString ?: ""
+
+    private val probeInFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val probedNotFile = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val approvedOnce = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    private data class ProbeResult(val download: Boolean, val mime: String?, val disposition: String?, val length: Long)
+
+    /**
+     * A file link with no extension (a 78 MB octet-stream direct link) looks like a normal
+     * navigation to the WebView. For a user tap, check the response before loading it: a file
+     * answer goes straight to the queue with the page's headers instead of a blank page.
+     */
+    override fun maybeDownload(tab: BrowserTab, url: String, userAgent: String, gesture: Boolean): Boolean {
+        if (!gesture) return false
+        if (MediaClassifier.extensionOf(url).isNotEmpty()) return false
+        if (!looksLikeFileUrl(url)) return false
+        if (probedNotFile.contains(url)) return false
+        if (!probeInFlight.add(url)) return true
+        val referer = pageUrls[tab.id] ?: tab.url ?: ""
+        Thread {
+            val result = try {
+                probeResponse(tab, url, userAgent, referer)
+            } catch (_: Throwable) {
+                null
+            }
+            onMain {
+                probeInFlight.remove(url)
+                if (result != null && result.download) {
+                    fileLink(tab, url, userAgent, result.disposition, result.mime, result.length)
+                } else {
+                    if (probedNotFile.size > 200) probedNotFile.clear()
+                    probedNotFile.add(url)
+                    val web = views[tab.id]
+                    if (web != null) {
+                        approvedOnce.add(url)
+                        tab.showHome = false
+                        tab.loading = true
+                        web.loadUrl(url)
+                    } else {
+                        navigateTo(tab, url)
+                    }
+                }
+            }
+        }.start()
+        return true
+    }
+
+    private fun looksLikeFileUrl(url: String): Boolean {
+        val u = url.lowercase(Locale.US)
+        if (u.contains("download")) return true
+        if (u.contains("/dl/") || u.contains("?dl=") || u.contains("&dl=")) return true
+        if (u.contains("/get?") || u.contains("/get/")) return true
+        if (u.contains("/file") || u.contains("/media") || u.contains("/stream") || u.contains("/video")) return true
+        return u.contains("attachment") || u.contains("export")
+    }
+
+    private fun probeResponse(tab: BrowserTab, url: String, userAgent: String, referer: String): ProbeResult? {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = URL(url).openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 3000
+            conn.readTimeout = 3000
+            conn.setRequestProperty("Range", "bytes=0-0")
+            if (userAgent.isNotBlank()) conn.setRequestProperty("User-Agent", userAgent)
+            if (referer.isNotBlank()) conn.setRequestProperty("Referer", referer)
+            if (!tab.isPrivate) {
+                try {
+                    val cookie = CookieManager.getInstance().getCookie(url) ?: ""
+                    if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
+                } catch (_: Throwable) {
+                }
+            }
+            val code = conn.responseCode
+            if (code != 200 && code != 206) return null
+            val mime = conn.contentType?.substringBefore(';')?.trim()
+            val disposition = conn.getHeaderField("Content-Disposition")
+            var length = conn.contentLengthLong
+            val range = conn.getHeaderField("Content-Range")
+            if (range != null) {
+                val total = range.substringAfterLast('/', "").trim().toLongOrNull()
+                if (total != null && total > 0L) length = total
+            }
+            val lower = mime?.lowercase(Locale.US) ?: ""
+            val isFile = MediaClassifier.isDirectFile(url, disposition, mime) ||
+                lower == "application/octet-stream" || lower.startsWith("video/") || lower.startsWith("audio/")
+            return ProbeResult(isFile, mime, disposition, if (length > 0L) length else 0L)
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     override fun fileLink(
         tab: BrowserTab,

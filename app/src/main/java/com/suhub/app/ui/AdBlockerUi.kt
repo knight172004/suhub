@@ -505,10 +505,15 @@ fun AdBlockerCard() {
         if (snap == null) {
             Text("Loading…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         } else {
+            val b = snap.counts.breakdown
+            val activeLists = snap.lists.count { it.enabled }
             InfoLine("Protection", if (snap.protectionOn) "Active" else "Off")
-            InfoLine("Lists", snap.lists.count { it.enabled }.toString() + " of " + snap.lists.size + " enabled")
-            InfoLine("Rules loaded", snap.counts.network.toString() + " network · " + snap.counts.cosmetic.toString() + " cosmetic")
-            InfoLine("Scriptlets / skipped", snap.counts.breakdown.scriptletsActive.toString() + " active · " + snap.counts.skipped.toString() + " skipped")
+            InfoLine("Active lists", activeLists.toString())
+            InfoLine("Lists enabled", activeLists.toString() + " of " + snap.lists.size)
+            InfoLine("Network rules", snap.counts.network.toString())
+            InfoLine("Cosmetic rules", snap.counts.cosmetic.toString())
+            InfoLine("Scriptlets active", b.scriptletsActive.toString())
+            InfoLine("Scriptlets skipped", b.scriptletsSkipped.toString())
             InfoLine("Requests blocked", snap.stats.total.toString())
         }
         Spacer(Modifier.height(Tokens.Space8.dp))
