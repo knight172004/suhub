@@ -1,6 +1,7 @@
 package com.suhub.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +45,9 @@ fun BrowserSettingsOverlay(controller: BrowserController, onClose: () -> Unit) {
     var desktop by remember { mutableStateOf(Prefs.desktopMode(context)) }
     var noise by remember { mutableStateOf(Prefs.fingerprintNoise(context)) }
     var guardMode by remember { mutableStateOf(Prefs.guardMode(context)) }
+    var tabBar by remember { mutableStateOf(Prefs.tabBarPos(context)) }
+    var tabMode by remember { mutableStateOf(Prefs.tabViewMode(context)) }
+    var imagesBlocked by remember { mutableStateOf(Prefs.imagesBlockedAll(context)) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -179,6 +184,58 @@ fun BrowserSettingsOverlay(controller: BrowserController, onClose: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
+                Spacer(Modifier.height(Tokens.Space20.dp))
+                Text("Tabs", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                Text("Tab manager layout", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)) {
+                    FilterChip(
+                        selected = tabMode == "list",
+                        onClick = {
+                            tabMode = "list"
+                            controller.setTabViewMode("list")
+                        },
+                        label = { Text("List") }
+                    )
+                    FilterChip(
+                        selected = tabMode == "grid",
+                        onClick = {
+                            tabMode = "grid"
+                            controller.setTabViewMode("grid")
+                        },
+                        label = { Text("Simple") }
+                    )
+                }
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                Text("Tab bar", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)) {
+                    listOf("off" to "Off", "top" to "Top", "bottom" to "Bottom").forEach { (key, label) ->
+                        FilterChip(
+                            selected = tabBar == key,
+                            onClick = {
+                                tabBar = key
+                                controller.setTabBarPos(key)
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(Tokens.Space16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(Tokens.Row.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Block images on all sites", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = imagesBlocked,
+                        onCheckedChange = {
+                            imagesBlocked = it
+                            controller.toggleImagesBlockedAll()
+                        }
+                    )
+                }
                 Spacer(Modifier.height(Tokens.Space20.dp))
             }
         }

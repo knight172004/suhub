@@ -21,6 +21,9 @@ class BrowserTab(
     var blockedPopups by mutableStateOf(0)
     var media by mutableStateOf<List<MediaItem>>(emptyList())
     var showHome by mutableStateOf(false)
+    /** True when the tab has no live WebView and should load its URL again when selected. */
+    var needsReload by mutableStateOf(false)
+    var lastUsed: Long = 0L
     /** Per-tab back/forward history (URLs) used for restore and for history beyond the WebView list. */
     val history: MutableList<String> = ArrayList()
     var historyIndex: Int = -1

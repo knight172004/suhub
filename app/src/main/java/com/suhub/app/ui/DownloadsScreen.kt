@@ -1,13 +1,18 @@
 package com.suhub.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -16,12 +21,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +41,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,8 +55,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.Checksum
 import com.suhub.app.DownloadService
+import com.suhub.app.Duplicates
 import com.suhub.app.Files
 import com.suhub.app.Format
+import com.suhub.app.Fragments
+import com.suhub.app.LinkImport
+import com.suhub.app.Mode
 import com.suhub.app.Haptics
 import com.suhub.app.Library
 import com.suhub.app.Net
@@ -52,12 +68,15 @@ import com.suhub.app.NotifPermission
 import com.suhub.app.Prefs
 import com.suhub.app.Queue
 import com.suhub.app.ScheduleTime
+import com.suhub.app.SpeedLimit
 import com.suhub.app.Task
 import com.suhub.app.TaskStatus
 import com.suhub.app.Tokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import java.util.UUID
 
 @Composable
 fun DownloadsScreen(
@@ -67,6 +86,74 @@ fun DownloadsScreen(
     val context = LocalContext.current
     val app = context.applicationContext
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    var optionsOpen by remember { mutableStateOf(false) }
+    var optionsNote by remember { mutableStateOf<String?>(null) }
+    var folderLabel by remember { mutableStateOf(Files.downloadFolderLabel(context)) }
+
+    val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { Files.setDownloadTree(app, uri) }
+                folderLabel = Files.downloadFolderLabel(app)
+                optionsNote = if (ok) "Folder set to " + Files.treeLabel(app) else "Could not use that folder"
+            }
+        }
+    }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = LinkImport.export(Queue.snapshot())
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write((if (text.isEmpty()) "" else text + "\n").toByteArray())
+                        }
+                        true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                optionsNote = when {
+                    !ok -> "Could not export links"
+                    text.isEmpty() -> "Queue is empty"
+                    else -> "Links exported"
+                }
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val links = withContext(Dispatchers.IO) {
+                    try {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                            LinkImport.parse(reader.readText())
+                        } ?: emptyList()
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
+                if (links.isEmpty()) {
+                    optionsNote = "No links found in the file"
+                } else {
+                    val now = System.currentTimeMillis()
+                    val tasks = links.map { url ->
+                        Task(id = UUID.randomUUID().toString(), url = url, mode = Mode.VIDEO, createdAt = now)
+                    }
+                    val fresh = Duplicates.filterNew(Queue.snapshot().tasks, tasks)
+                    if (fresh.isEmpty()) {
+                        optionsNote = "Already in downloads"
+                    } else {
+                        Queue.addAll(fresh)
+                        DownloadService.start(context)
+                        val skipped = tasks.size - fresh.size
+                        optionsNote = if (skipped > 0) "Added ${fresh.size}, skipped $skipped" else "Added " + fresh.size + " links"
+                    }
+                }
+            }
+        }
+    }
     val state by Queue.state.collectAsState()
     val active = state.tasks.filter { it.status != TaskStatus.DONE }
     val done = state.tasks.filter { it.status == TaskStatus.DONE }
@@ -122,6 +209,10 @@ fun DownloadsScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
+            if (done.isNotEmpty()) {
+                TextButton(onClick = { Queue.clearFinished() }) { Text("Clear finished") }
+            }
+            TextButton(onClick = { optionsOpen = true }) { Text("Options") }
             if (state.tasks.any { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }) {
                 TextButton(onClick = {
                     Haptics.tap(view)
@@ -197,6 +288,121 @@ fun DownloadsScreen(
         }
         Spacer(Modifier.height(Tokens.Space24.dp))
     }
+
+    if (optionsOpen) {
+        DownloadOptionsDialog(
+            folderLabel = folderLabel,
+            note = optionsNote,
+            onChangeFolder = { treePicker.launch(null) },
+            onClearFinished = {
+                Queue.clearFinished()
+                optionsNote = "Finished downloads cleared"
+            },
+            onExport = { exportLauncher.launch("suhub-links.txt") },
+            onImport = { importLauncher.launch(arrayOf("text/plain", "text/*")) },
+            onClose = { optionsOpen = false }
+        )
+    }
+}
+
+@Composable
+private fun DownloadOptionsDialog(
+    folderLabel: String,
+    note: String?,
+    onChangeFolder: () -> Unit,
+    onClearFinished: () -> Unit,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    var limit by remember { mutableStateOf(Prefs.speedLimitKbps(context)) }
+    var limitMenu by remember { mutableStateOf(false) }
+    var multiplier by remember { mutableStateOf(Prefs.fragments(context)) }
+    var wifiOnly by remember { mutableStateOf(Prefs.wifiOnly(context)) }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Download options") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(Tokens.Row.dp)
+                            .clickable { limitMenu = true },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Speed limit", modifier = Modifier.weight(1f))
+                        Text(SpeedLimit.label(limit), color = MaterialTheme.colorScheme.primary)
+                    }
+                    DropdownMenu(expanded = limitMenu, onDismissRequest = { limitMenu = false }) {
+                        SpeedLimit.choices.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(SpeedLimit.label(option)) },
+                                onClick = {
+                                    limit = option
+                                    Prefs.setSpeedLimitKbps(context, option)
+                                    limitMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth().height(Tokens.Row.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Fast download", modifier = Modifier.weight(1f))
+                    Text(Fragments.label(multiplier), color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = multiplier.toFloat(),
+                    onValueChange = { multiplier = Fragments.normalize(it.toInt()) },
+                    onValueChangeFinished = { Prefs.setFragments(context, multiplier) },
+                    valueRange = Fragments.MIN.toFloat()..Fragments.MAX.toFloat(),
+                    steps = Fragments.MAX - Fragments.MIN - 1,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(modifier = Modifier.fillMaxWidth().height(Tokens.Row.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Wi-Fi only", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = wifiOnly,
+                        onCheckedChange = {
+                            wifiOnly = it
+                            Prefs.setWifiOnly(context, it)
+                        }
+                    )
+                }
+                Text(
+                    text = "Folder: " + folderLabel,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = onChangeFolder, modifier = Modifier.height(40.dp)) { Text("Change folder") }
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(onClick = onClearFinished, modifier = Modifier.height(40.dp)) { Text("Clear finished") }
+                }
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = onExport, modifier = Modifier.height(40.dp)) { Text("Export links") }
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(onClick = onImport, modifier = Modifier.height(40.dp)) { Text("Import links") }
+                }
+                note?.let {
+                    Spacer(Modifier.height(Tokens.Space8.dp))
+                    Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } }
+    )
 }
 
 @Composable

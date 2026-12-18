@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 val keystoreFile = rootProject.file("keystore/suhub-release.jks")
@@ -10,14 +11,14 @@ val keystoreAlias = System.getenv("SUHUB_KEY_ALIAS") ?: "suhub"
 
 android {
     namespace = "com.suhub.app"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.suhub.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 24
-        versionName = "2.9.0"
+        versionCode = 25
+        versionName = "3.0.0"
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -57,10 +58,6 @@ android {
         compose = true
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
-    }
-
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -77,7 +74,7 @@ android {
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")

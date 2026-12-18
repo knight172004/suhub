@@ -16,7 +16,7 @@ data class FrequentSite(val host: String, val url: String, val title: String, va
 /** History, bookmarks, visited sites and the tab session, stored as rows in the Room database. */
 object BrowserStore {
     const val MAX_HISTORY = 1000
-    const val MAX_TABS = 8
+    const val MAX_TABS = TabsModel.MAX_TABS
 
     private fun repo(context: Context): BrowserRepository =
         BrowserRepository(SuhubDb.get(context.applicationContext))

@@ -27,7 +27,7 @@ Developed by Fares Hablas.
 - Retry reuses the same task row; the queue never holds two identical failed rows for the same link and format
 - Background downloads through a foreground service with a progress notification
 - Progress, speed, a live speed graph and ETA on each running item
-- Fragments: 1, 2, 4 or 8 parallel connections for yt-dlp fragments and for direct files that answer HTTP range requests, with resume and retry per segment and a fallback to one stream
+- Fast download: a 2x to 30x parallel connections multiplier for yt-dlp fragments and for direct files that answer HTTP range requests, with resume and retry per segment and a fallback to one stream
 - Duplicate check: a link and format already waiting, running or finished is skipped with a note; a failed or cancelled row with the same link and format is reused instead of duplicated
 - Connection timeouts are reported as Connection timed out, with a fresh attempt per segment
 - Speed limit (512 KB/s up to 5 MB/s, or unlimited) and a Wi-Fi only mode that waits for Wi-Fi and requeues when it drops
@@ -56,6 +56,7 @@ Developed by Fares Hablas.
 - 2.6.1 hardening: the redirect/pop-up prompt is a compact bottom bar above the bottom navigation with the page kept still until answered; one pop-up request per tap (no duplicate prompts); lighter page observers; capped media probe pool with shorter timeouts; idempotent legacy import with transactional markers; a broken database is kept aside instead of deleted; the vault never falls back to plaintext or rotates an unreadable key; shared files are refused when free space is short; legacy "null" queue fields are cleaned on load
 - Suhub Ad Blocker (2.7.0): a native filter engine that parses EasyList and EasyPrivacy syntax (network rules with host anchors, paths, * wildcards and /regex/, options like $third-party, $domain=, $script, $image, $xmlhttprequest, $document, $popup and important, @@ exception rules, ## cosmetic hiding and #@# cosmetic exceptions), a fast host hash map with a keyword-indexed rule list applied in the browser request interceptor alongside the existing anti-detection stubs, the bundled host list kept as the base list, EasyList and EasyPrivacy downloads with mirrors, enable/disable per list, on-demand and weekly updates, custom list URLs, a validated custom rules editor, per-site temporary and permanent allowlist/blocklist and third-party allow/block, an in-page element picker that saves a site-scoped ## rule, a Tools dashboard with active lists, rule counts, updated times, real blocked totals and per-site counts, recent blocked rules for debugging, and local-only storage with no browsing data sent anywhere
 - 2.8.0: ad-blocker leftovers (##+js scriptlets for the common ones, extended cosmetic syntax #?#/#@?#/#$#, $generichide, $badfilter, $redirect/$rewrite, $csp skipped with a reason shown on the dashboard); the redirect bar actions open in the current tab or a new tab and blocking keeps the original page; the address bar and title follow the page actually shown; each tab keeps its own state with no reload on switching, the active tab stays active, and tab order, selected tab and per-tab history come back after the app is killed; authenticated download headers fixed end to end
+- 3.0.0: modern Compose and Material 3 baseline (Compose 1.7.6, Material3 1.3.1, Kotlin 2.0.21); SoulBrowser-style tabs (list and simple modes, search, grouping by site, close all and others, undo close, long-press actions, per-tab history, restore, hundreds of tabs with lazy WebViews, tab bar and one-tap new tab); ad-blocking extras (quick shield toggle, block all ads on a site, block scripts on a site, block images everywhere); download tools (2x to 30x fast download, download video from the page, download all detected media in one tap, download options dialog); page tools (page translation, reader font and spacing and read aloud, clean fullscreen mode, images-only grid with save all, scrolling screenshot to Pictures/Suhub, one-handed toolbar)
 - 2.9.0: fresher teal palette on deep near-black surfaces with dark, true black, light and wallpaper colour themes; floating rounded bottom navigation pill; redesigned two-tone download-arrow launcher icon; browser restyled with one compact top bar and no counter row; auto-detect media toggle refreshes the page state at once
 
 ### Library and player
@@ -68,7 +69,7 @@ Developed by Fares Hablas.
 
 - Engine card with status, yt-dlp version and update
 - Storage card with app, cache and temporary sizes and a clear-temp action
-- Download options: speed limit, fragments, Wi-Fi only, export links and import links
+- Download options: speed limit, fast download multiplier (2x to 30x), Wi-Fi only, download folder, clear finished, export links and import links
 - Filename template card with live example and reset
 - Download history card
 - Settings: theme (dark, true black, light, wallpaper colour), search engine, embed subtitles, subtitle languages, reduce motion
@@ -89,7 +90,7 @@ Download the APK from the [Releases](https://github.com/knight172004/suhub/relea
 
 ## Build
 
-Requires JDK 17, the Android SDK with platform 34 and build-tools 34.0.0, and Gradle 8.7. The Gradle wrapper is not committed; CI uses Gradle 8.7.
+Requires JDK 17, the Android SDK with platform 35 and build-tools 35.0.0, and Gradle 8.9. The Gradle wrapper is not committed; CI uses Gradle 8.9.
 
 ```
 gradle testDebugUnitTest
@@ -126,12 +127,13 @@ app/src/main/java/com/suhub/app/
     MediaDetect.kt, MediaDetector.kt, MediaAuth.kt, CookieExport.kt, NetscapeCookies.kt
     AdBlocker.kt, AdFilter.kt, AdRules.kt, AdStats.kt
     RedirectGuard.kt, RedirectPromptFlow.kt, GuardRules.kt, ElementPicker.kt
+    TabsModel.kt, TranslationUrl.kt, ScrollShot.kt, ScreenshotSaver.kt
   db/                    Room database, entities, daos, repositories, mappers
   ui/
     SuhubRoot.kt, Theme.kt
     HomeScreen.kt, DownloadsScreen.kt, LibraryScreen.kt, PlayerScreen.kt
     BrowserScreen.kt, BrowserStartPage.kt, BrowserStartPageSections.kt
-    BrowserListsOverlay.kt, BrowserMediaOverlay.kt, BrowserTabsOverlay.kt
+    BrowserListsOverlay.kt, BrowserMediaOverlay.kt, BrowserTabsOverlay.kt, ImagesOverlay.kt
     GuardDialog.kt, FormatSheet.kt, PlaylistPicker.kt
     ToolsScreen.kt, ToolsEngineCard.kt, ToolsStorageCard.kt, ToolsDownloadsCard.kt
     ToolsSettingsCard.kt, ToolsHistoryCard.kt, ToolsAboutCard.kt, ToolsSearchPicker.kt

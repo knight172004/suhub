@@ -128,9 +128,11 @@ private val LightScheme = lightColorScheme(
 )
 
 private val SuhubShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(Tokens.Radius12.dp),
     medium = RoundedCornerShape(Tokens.Radius20.dp),
-    large = RoundedCornerShape(Tokens.Radius28.dp)
+    large = RoundedCornerShape(Tokens.Radius28.dp),
+    extraLarge = RoundedCornerShape(Tokens.Radius28.dp)
 )
 
 private fun isNight(context: Context): Boolean =

@@ -12,7 +12,7 @@ data class Segment(val index: Int, val start: Long, val end: Long) {
 object Segments {
     const val MIN_TOTAL = 1024L * 1024L
     const val MIN_SEGMENT = 512L * 1024L
-    const val MAX_SEGMENTS = 8
+    const val MAX_SEGMENTS = 30
     const val MAX_ATTEMPTS = 3
 
     /** Whether a file of [total] bytes that answered a range request should be split into [count] parts. */

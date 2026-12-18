@@ -40,6 +40,10 @@ object Prefs {
     private const val KEY_REDUCE_MOTION = "reduce_motion"
     private const val KEY_PRIVACY_AUTO_CLEAN = "privacy_auto_clean"
     private const val KEY_GUARD_MODE = "guard_mode"
+    private const val KEY_TABS_MODE = "tabs_mode"
+    private const val KEY_TAB_BAR = "tab_bar_pos"
+    private const val KEY_TRANSLATE_LANG = "translate_lang"
+    private const val KEY_IMAGES_BLOCKED = "images_blocked_all"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -211,6 +215,43 @@ object Prefs {
 
     fun setGuardMode(context: Context, mode: GuardMode) {
         store(context).edit().putString(KEY_GUARD_MODE, mode.name).apply()
+    }
+
+    /** Tab manager layout: "list" or "grid". */
+    fun tabViewMode(context: Context): String {
+        val raw = store(context).getString(KEY_TABS_MODE, "list") ?: "list"
+        return if (raw == "grid") "grid" else "list"
+    }
+
+    fun setTabViewMode(context: Context, mode: String) {
+        store(context).edit().putString(KEY_TABS_MODE, if (mode == "grid") "grid" else "list").apply()
+    }
+
+    /** The tab strip: "off", "top" or "bottom". */
+    fun tabBarPos(context: Context): String {
+        val raw = store(context).getString(KEY_TAB_BAR, "off") ?: "off"
+        return if (raw == "top" || raw == "bottom") raw else "off"
+    }
+
+    fun setTabBarPos(context: Context, pos: String) {
+        val clean = if (pos == "top" || pos == "bottom") pos else "off"
+        store(context).edit().putString(KEY_TAB_BAR, clean).apply()
+    }
+
+    fun translateLang(context: Context): String {
+        val raw = store(context).getString(KEY_TRANSLATE_LANG, "en") ?: "en"
+        return if (raw.isBlank()) "en" else raw
+    }
+
+    fun setTranslateLang(context: Context, lang: String) {
+        store(context).edit().putString(KEY_TRANSLATE_LANG, lang.trim()).apply()
+    }
+
+    /** Blocks images on every site; per-site image switches still apply on top. */
+    fun imagesBlockedAll(context: Context): Boolean = store(context).getBoolean(KEY_IMAGES_BLOCKED, false)
+
+    fun setImagesBlockedAll(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_IMAGES_BLOCKED, value).apply()
     }
 
     fun equalizerEnabled(context: Context): Boolean =

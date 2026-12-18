@@ -46,9 +46,17 @@ class SegmentsTest {
     }
 
     @Test
-    fun planCapsAtEightSegments() {
+    fun planCapsAtThirtySegments() {
         val total = 64L * 1024L * 1024L
-        assertEquals(Segments.MAX_SEGMENTS, Segments.plan(total, 32).size)
+        assertEquals(30, Segments.MAX_SEGMENTS)
+        assertEquals(Segments.MAX_SEGMENTS, Segments.plan(total, 64).size)
+    }
+
+    @Test
+    fun planUsesTheFullRangeUpToThirty() {
+        val total = 64L * 1024L * 1024L
+        assertEquals(12, Segments.plan(total, 12).size)
+        assertEquals(total, Segments.plan(total, 30).sumOf { it.length })
     }
 
     @Test

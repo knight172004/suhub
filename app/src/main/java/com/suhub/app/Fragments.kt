@@ -1,15 +1,16 @@
 package com.suhub.app
 
-/** Parallel connections for yt-dlp fragments and HTTP Range segments. */
+/**
+ * Parallel connections for yt-dlp fragments and HTTP Range segments, shown as the fast download
+ * multiplier (2x to 30x like SoulBrowser).
+ */
 object Fragments {
     const val DEFAULT = 4
-    val choices: List<Int> = listOf(1, 2, 4, 8)
+    const val MIN = 2
+    const val MAX = 30
+    val choices: List<Int> = listOf(2, 4, 6, 8, 10, 12, 16, 20, 24, 30)
 
-    fun normalize(count: Int): Int = when {
-        count <= 1 -> 1
-        count >= 8 -> 8
-        else -> choices.minByOrNull { kotlin.math.abs(it - count) } ?: DEFAULT
-    }
+    fun normalize(count: Int): Int = count.coerceIn(MIN, MAX)
 
-    fun label(count: Int): String = if (count <= 1) "1" else count.toString()
+    fun label(count: Int): String = normalize(count).toString() + "x"
 }

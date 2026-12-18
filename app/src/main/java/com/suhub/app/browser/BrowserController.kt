@@ -3,6 +3,7 @@ package com.suhub.app.browser
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
@@ -24,9 +25,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.suhub.app.Prefs
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 data class GuardPrompt(
     val tabId: String,
@@ -37,6 +40,13 @@ data class GuardPrompt(
     val destHost: String,
     val source: NavSource,
     val automatic: Boolean
+)
+
+data class ClosedTabs(
+    val tabs: List<SessionTab>,
+    val privateFlags: List<Boolean>,
+    val indexes: List<Int>,
+    val selected: String?
 )
 
 private class PendingNav(val url: String, val source: NavSource, val time: Long)
@@ -73,6 +83,14 @@ class BrowserController(private val context: Context) : BrowserHost {
     private val prompts = androidx.compose.runtime.mutableStateMapOf<String, GuardPrompt>()
     fun guardPromptForActive(): GuardPrompt? = prompts[activeId] ?: prompts.values.firstOrNull()
     var pickerOn by mutableStateOf(false)
+    var pageImages by mutableStateOf<List<String>>(emptyList())
+    var imagesLoading by mutableStateOf(false)
+    var lastClosed by mutableStateOf<ClosedTabs?>(null)
+    private val closedStack = ArrayDeque<ClosedTabs>()
+    private val sessionWriter = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var lastSavedSession: BrowserSession? = null
+    private var capturingShot = false
     private val guardStates = HashMap<String, TabGuard>()
     private val tempViews = HashSet<WebView>()
     private val backGuard = BackGuard()
@@ -121,16 +139,15 @@ class BrowserController(private val context: Context) : BrowserHost {
         if (tabList.isEmpty()) {
             val restored = BrowserStore.session(app)
             if (restored.tabs.isNotEmpty()) {
+                // Restore every tab's state, but only build a WebView for the one on screen.
                 restored.tabs.take(BrowserStore.MAX_TABS).forEach { saved ->
                     val tab = BrowserTab(UUID.randomUUID().toString(), false, saved.url)
                     tab.title = saved.title
                     tab.history.addAll(saved.history.ifEmpty { listOf(saved.url) })
                     tab.historyIndex = if (saved.historyIndex in tab.history.indices) saved.historyIndex else tab.history.size - 1
-                    tab.loading = true
+                    tab.needsReload = true
                     pageUrls[tab.id] = saved.url
                     tabList.add(tab)
-                    val web = ensureView(tab)
-                    web.loadUrl(saved.url)
                 }
                 val sel = restored.selected.coerceIn(0, tabList.size - 1)
                 activeId = tabList[sel].id
@@ -150,13 +167,17 @@ class BrowserController(private val context: Context) : BrowserHost {
                 )
             }
         }
+        ensureActiveView()
         syncVisibility()
         applyCookieMode()
     }
 
     fun dispose() {
         if (disposed) return
-        saveSession()
+        try {
+            saveSessionNow()
+        } catch (_: Throwable) {
+        }
         disposed = true
         tempViews.toList().forEach { destroyTempView(it) }
         tempViews.clear()
@@ -170,6 +191,10 @@ class BrowserController(private val context: Context) : BrowserHost {
         container = null
         attached = false
         try {
+            sessionWriter.shutdown()
+        } catch (_: Throwable) {
+        }
+        try {
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().flush()
         } catch (_: Throwable) {
@@ -182,7 +207,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         val host = BrowserUrl.hostOf(url)
         val settings = web.settings
         settings.javaScriptEnabled = SitePerms.javaScript(app, host)
-        settings.blockNetworkImage = !SitePerms.images(app, host)
+        settings.blockNetworkImage = !SitePerms.images(app, host) || Prefs.imagesBlockedAll(app)
         settings.setGeolocationEnabled(true)
         settings.domStorageEnabled = true
         settings.databaseEnabled = false
@@ -222,7 +247,8 @@ class BrowserController(private val context: Context) : BrowserHost {
                 onTap = { raw -> onBridgeTap(tab, raw) },
                 onPopup = { raw, gesture -> onBridgePopup(tab, raw, gesture) },
                 onMetaRefresh = { raw -> onBridgeMetaRefresh(tab, raw) },
-                onPicked = { raw -> onBridgePicked(tab, raw) }
+                onPicked = { raw -> onBridgePicked(tab, raw) },
+                onImages = { raw -> onBridgeImages(tab, raw) }
             ),
             BRIDGE
         )
@@ -1128,10 +1154,11 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     fun newTab(isPrivate: Boolean, url: String? = null): BrowserTab? {
         if (tabList.size >= BrowserStore.MAX_TABS) {
-            showNotice("Eight tabs at most")
+            showNotice("Tab limit reached (" + BrowserStore.MAX_TABS + ")")
             return null
         }
         val tab = BrowserTab(UUID.randomUUID().toString(), isPrivate, url)
+        tab.lastUsed = System.currentTimeMillis()
         tabList.add(tab)
         activeId = tab.id
         if (url != null && BrowserUrl.isHttp(url)) {
@@ -1142,13 +1169,61 @@ class BrowserController(private val context: Context) : BrowserHost {
             val web = ensureView(tab)
             applySettings(web, url)
             web.loadUrl(url)
+        } else {
+            tab.needsReload = false
         }
         if (attached) {
+            evictViews(tab.id)
             syncVisibility()
             applyCookieMode()
         }
         saveSession()
         return tab
+    }
+
+    private fun markUsed(tab: BrowserTab) {
+        tab.lastUsed = System.currentTimeMillis()
+    }
+
+    /** Builds the WebView for the active tab when it has one missing or stale, then trims old views. */
+    private fun ensureActiveView() {
+        val tab = activeTab() ?: return
+        markUsed(tab)
+        val url = tab.url
+        if (url != null && BrowserUrl.isHttp(url) && !tab.showHome) {
+            if (!views.containsKey(tab.id) || tab.needsReload) {
+                val web = ensureView(tab)
+                applySettings(web, url)
+                pageUrls[tab.id] = url
+                tab.needsReload = false
+                val parent = web.parent as? ViewGroup
+                if (attached && parent !== container) {
+                    parent?.removeView(web)
+                    container?.addView(
+                        web,
+                        FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    )
+                }
+                tab.loading = true
+                web.loadUrl(url)
+            }
+        }
+        evictViews(tab.id)
+        syncVisibility()
+    }
+
+    /** Keeps only a few live WebViews; the rest keep their URL, title and history and reload on return. */
+    private fun evictViews(keepId: String) {
+        if (views.size <= TabsModel.LIVE_VIEWS) return
+        val candidates = views.keys.filter { it != keepId }
+            .sortedBy { id -> tabList.firstOrNull { it.id == id }?.lastUsed ?: 0L }
+        for (id in candidates) {
+            if (views.size <= TabsModel.LIVE_VIEWS) break
+            val web = views.remove(id) ?: continue
+            destroyView(web)
+            tabList.firstOrNull { it.id == id }?.needsReload = true
+            prompts.remove(id)
+        }
     }
 
     fun selectTab(id: String) {
@@ -1157,34 +1232,167 @@ class BrowserController(private val context: Context) : BrowserHost {
             syncVisibility()
             return
         }
+        val previous = tabList.firstOrNull { it.id == activeId }
+        if (previous != null && views.containsKey(previous.id)) syncFromWeb(previous)
         activeId = id
-        syncFromWeb(target)
-        syncVisibility()
-        applyCookieMode()
+        markUsed(target)
+        if (attached) {
+            ensureActiveView()
+            applyCookieMode()
+        }
         saveSession()
     }
 
     fun closeTab(id: String) {
         val index = tabList.indexOfFirst { it.id == id }
         if (index < 0) return
+        val tab = tabList[index]
+        pushClosed(listOf(tab), listOf(index), tab.id)
+        removeTabAt(tab, index)
+    }
+
+    fun closeOtherTabs(keepId: String) {
+        val keep = tabList.firstOrNull { it.id == keepId } ?: return
+        val closing = ArrayList<BrowserTab>()
+        val indexes = ArrayList<Int>()
+        for ((i, t) in tabList.withIndex()) {
+            if (t.id != keep.id) {
+                closing.add(t)
+                indexes.add(i)
+            }
+        }
+        if (closing.isEmpty()) return
+        pushClosed(closing, indexes, keepId)
+        closing.forEach { removeTabAt(it, tabList.indexOfFirst { x -> x.id == it.id }, createIfEmpty = false) }
+        activeId = keep.id
+        if (attached) {
+            ensureActiveView()
+            applyCookieMode()
+        }
+        saveSession()
+    }
+
+    fun closeAllTabs() {
+        if (tabList.isEmpty()) return
+        val closing = tabList.toList()
+        val indexes = closing.indices.toList()
+        pushClosed(closing, indexes, activeId)
+        closing.forEach { removeTabAt(it, tabList.indexOfFirst { x -> x.id == it.id }, createIfEmpty = false) }
+        val tab = BrowserTab(UUID.randomUUID().toString(), false, null)
+        tabList.add(tab)
+        activeId = tab.id
+        if (attached) {
+            ensureActiveView()
+            applyCookieMode()
+        }
+        saveSession()
+    }
+
+    fun duplicateTab(id: String) {
+        val src = tabList.firstOrNull { it.id == id } ?: return
+        val url = src.url ?: return
+        val copy = newTab(src.isPrivate, url) ?: return
+        copy.title = src.title
+        copy.history.clear()
+        copy.history.addAll(src.history.ifEmpty { listOf(url) })
+        copy.historyIndex = if (src.historyIndex in copy.history.indices) src.historyIndex else copy.history.size - 1
+        saveSession()
+    }
+
+    private fun snapshotTab(tab: BrowserTab): SessionTab? {
+        val url = tab.url ?: return if (tab.isStart) SessionTab("", tab.title) else null
+        val history = tab.history.toList().ifEmpty { listOf(url) }
+        var idx = tab.historyIndex
+        if (idx !in history.indices) idx = history.indexOf(url)
+        if (idx < 0) idx = history.size - 1
+        return SessionTab(url, tab.title, history, idx)
+    }
+
+    private fun pushClosed(tabs: List<BrowserTab>, indexes: List<Int>, selected: String?) {
+        val snaps = ArrayList<SessionTab>()
+        val flags = ArrayList<Boolean>()
+        val idxs = ArrayList<Int>()
+        for ((i, tab) in tabs.withIndex()) {
+            val snap = if (tab.isStart) SessionTab("", tab.title) else snapshotTab(tab) ?: continue
+            snaps.add(snap)
+            flags.add(tab.isPrivate)
+            idxs.add(indexes.getOrElse(i) { 0 })
+        }
+        if (snaps.isEmpty()) return
+        val group = ClosedTabs(snaps, flags, idxs, selected)
+        closedStack.addLast(group)
+        while (closedStack.size > TabsModel.UNDO_KEEP) closedStack.removeFirst()
+        lastClosed = group
+    }
+
+    private fun removeTabAt(tab: BrowserTab, index: Int, createIfEmpty: Boolean = true) {
+        if (index < 0) return
+        val id = tab.id
         tabList.removeAt(index)
         views.remove(id)?.let { destroyView(it) }
         pageUrls.remove(id)
         guardStates.remove(id)
         prompts.remove(id)
-        if (tabList.isEmpty()) {
-            val tab = BrowserTab(UUID.randomUUID().toString(), false, null)
-            tabList.add(tab)
-            activeId = tab.id
-        } else if (activeId == id) {
-            activeId = tabList[minOf(index, tabList.size - 1)].id
+        if (tab.id == activeId) {
+            if (tabList.isEmpty()) {
+                if (createIfEmpty) {
+                    val fresh = BrowserTab(UUID.randomUUID().toString(), false, null)
+                    tabList.add(fresh)
+                    activeId = fresh.id
+                } else {
+                    activeId = ""
+                }
+            } else {
+                activeId = tabList[minOf(index, tabList.size - 1)].id
+            }
         }
         if (attached) {
-            syncVisibility()
+            ensureActiveView()
             applyCookieMode()
         }
         saveSession()
     }
+
+    /** Brings back the last closed tab or group where it was. */
+    fun undoClose() {
+        val group = closedStack.removeLastOrNull() ?: return
+        if (tabList.size >= BrowserStore.MAX_TABS) {
+            showNotice("Tab limit reached")
+            return
+        }
+        var restored: BrowserTab? = null
+        for ((i, snap) in group.tabs.withIndex()) {
+            if (tabList.size >= BrowserStore.MAX_TABS) break
+            val isPrivate = group.privateFlags.getOrElse(i) { false }
+            val tab = if (snap.url.isBlank()) {
+                BrowserTab(UUID.randomUUID().toString(), isPrivate, null)
+            } else {
+                BrowserTab(UUID.randomUUID().toString(), isPrivate, snap.url).also { t ->
+                    t.title = snap.title
+                    t.history.addAll(snap.history.ifEmpty { listOf(snap.url) })
+                    t.historyIndex = if (snap.historyIndex in t.history.indices) snap.historyIndex else t.history.size - 1
+                    t.needsReload = true
+                    pageUrls[t.id] = snap.url
+                    t.loading = true
+                }
+            }
+            val at = group.indexes.getOrElse(i) { tabList.size }.coerceIn(0, tabList.size)
+            tabList.add(at, tab)
+            tab.lastUsed = System.currentTimeMillis()
+            if (restored == null) restored = tab
+        }
+        val target = restored ?: return
+        activeId = target.id
+        if (attached) {
+            ensureActiveView()
+            applyCookieMode()
+        }
+        lastClosed = closedStack.lastOrNull()
+        showNotice("Restored " + group.tabs.size + " tab" + (if (group.tabs.size == 1) "" else "s"))
+        saveSession()
+    }
+
+    fun tabHistory(tab: BrowserTab): List<String> = tab.history.toList()
 
     fun navigateInput(tab: BrowserTab, raw: String) {
         val target = BrowserUrl.normalizeInput(raw, Prefs.searchEngine(app))
@@ -1211,6 +1419,8 @@ class BrowserController(private val context: Context) : BrowserHost {
         tab.media = emptyList()
         tab.loading = true
         noteHistory(tab, url)
+        markUsed(tab)
+        tab.needsReload = false
         val web = ensureView(tab)
         applySettings(web, url)
         syncVisibility()
@@ -1224,7 +1434,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         navigateTo(tab, url)
     }
 
-    private fun loadHistoryAt(tab: BrowserTab, index: Int) {
+    fun loadHistoryAt(tab: BrowserTab, index: Int) {
         if (index !in tab.history.indices) return
         val url = tab.history[index]
         if (!BrowserUrl.isHttp(url)) return
@@ -1235,6 +1445,8 @@ class BrowserController(private val context: Context) : BrowserHost {
         tab.url = url
         tab.title = ""
         tab.loading = true
+        markUsed(tab)
+        tab.needsReload = false
         val web = ensureView(tab)
         applySettings(web, url)
         syncVisibility()
@@ -1284,7 +1496,7 @@ class BrowserController(private val context: Context) : BrowserHost {
 
     fun forward(tab: BrowserTab) {
         if (tab.id != activeId) return
-        val web = views[tab.id] ?: return
+        val web = views[tab.id] ?: run { ensureActiveView(); views[tab.id] } ?: return
         val hasPage = tab.url != null
         val canForward = web.canGoForward() || tab.historyIndex < tab.history.size - 1
         if (!BrowserBack.forwardAllowed(tab.showHome, hasPage, canForward)) return
@@ -1297,8 +1509,13 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     fun reload(tab: BrowserTab) {
-        val web = views[tab.id] ?: return
+        val url = tab.url
+        val web = views[tab.id] ?: run {
+            if (url != null && BrowserUrl.isHttp(url)) ensureActiveView()
+            views[tab.id]
+        } ?: return
         tab.loading = true
+        if (url != null) applySettings(web, url)
         web.reload()
     }
 
@@ -1370,8 +1587,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         }
     }
 
-    private fun saveSession() {
-        if (disposed) return
+    private fun buildSession(): BrowserSession {
         val saved = ArrayList<SessionTab>()
         var selected = 0
         for (tab in tabList) {
@@ -1383,8 +1599,34 @@ class BrowserController(private val context: Context) : BrowserHost {
             if (idx !in history.indices) idx = history.indexOf(u)
             if (idx < 0) idx = history.size - 1
             saved.add(SessionTab(u, tab.title, history, idx))
+            if (saved.size >= BrowserStore.MAX_TABS) break
         }
-        BrowserStore.saveSession(app, BrowserSession(saved, selected))
+        return BrowserSession(saved, selected)
+    }
+
+    private fun saveSession() {
+        if (disposed) return
+        val session = buildSession()
+        if (session == lastSavedSession) return
+        lastSavedSession = session
+        try {
+            sessionWriter.execute {
+                try {
+                    BrowserStore.saveSession(app, session)
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun saveSessionNow() {
+        val session = buildSession()
+        lastSavedSession = session
+        try {
+            BrowserStore.saveSession(app, session)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun destroyView(web: WebView) {
@@ -1396,6 +1638,222 @@ class BrowserController(private val context: Context) : BrowserHost {
             web.destroy()
         } catch (_: Throwable) {
         }
+    }
+
+
+    // ---- Page tools: images list, translation, scrolling screenshot ----
+
+    fun requestPageImages(tab: BrowserTab) {
+        val url = tab.url
+        if (url == null || tab.showHome || !BrowserUrl.isHttp(url)) {
+            showNotice("Open a page first")
+            return
+        }
+        if (!SitePerms.javaScript(app, BrowserUrl.hostOf(url))) {
+            showNotice("Turn JavaScript on for this site to list images")
+            return
+        }
+        val web = views[tab.id] ?: run { ensureActiveView(); views[tab.id] }
+        if (web == null) {
+            showNotice("Page is not ready")
+            return
+        }
+        imagesLoading = true
+        pageImages = emptyList()
+        try {
+            web.evaluateJavascript(BrowserScripts.imagesScript(), null)
+        } catch (_: Throwable) {
+            imagesLoading = false
+            showNotice("Could not list images")
+        }
+    }
+
+    private fun onBridgeImages(tab: BrowserTab, raw: String) {
+        val out = ArrayList<String>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val u = arr.optString(i, "").trim()
+                if (BrowserUrl.isHttp(u) && u.length < 2048 && !out.contains(u)) out.add(u)
+                if (out.size >= 300) break
+            }
+        } catch (_: Throwable) {
+        }
+        onMain {
+            if (tab.id == activeId || tabList.none { it.id == activeId }) {
+                pageImages = out
+            }
+            imagesLoading = false
+        }
+    }
+
+    fun translatePage(tab: BrowserTab, lang: String) {
+        val url = tab.url
+        if (url == null || !BrowserUrl.isHttp(url)) {
+            showNotice("Open a page first")
+            return
+        }
+        val target = TranslationUrl.build(url, lang)
+        if (target.isEmpty()) {
+            showNotice("Could not translate this page")
+            return
+        }
+        Prefs.setTranslateLang(app, lang)
+        navigateTo(tab, target)
+        showNotice("Translated to " + TranslationUrl.languageLabel(lang))
+    }
+
+    fun captureScrollingShot(tab: BrowserTab) {
+        if (capturingShot) return
+        val url = tab.url
+        if (url == null || !BrowserUrl.isHttp(url) || tab.showHome) {
+            showNotice("Open a page first")
+            return
+        }
+        val web = views[tab.id] ?: run { ensureActiveView(); views[tab.id] }
+        if (web == null) {
+            showNotice("Page is not ready")
+            return
+        }
+        if (web.width <= 0 || web.height <= 0) {
+            showNotice("Page is not ready")
+            return
+        }
+        capturingShot = true
+        showNotice("Capturing screenshot…")
+        try {
+            web.evaluateJavascript(BrowserScripts.docHeightScript()) { raw ->
+                val docHeight = raw?.trim()?.trim('"')?.toDoubleOrNull()?.toInt() ?: 0
+                val viewport = web.height.coerceAtLeast(1)
+                val total = ScrollShot.totalHeight(docHeight)
+                val offsets = ScrollShot.offsets(docHeight, viewport)
+                if (total <= 0 || offsets.isEmpty()) {
+                    capturingShot = false
+                    showNotice("Could not capture this page")
+                    return@evaluateJavascript
+                }
+                val width = web.width.coerceAtLeast(1)
+                val big = try {
+                    Bitmap.createBitmap(width, total, Bitmap.Config.ARGB_8888)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (big == null) {
+                    capturingShot = false
+                    showNotice("Not enough memory for a tall screenshot")
+                    return@evaluateJavascript
+                }
+                val canvas = Canvas(big)
+                var index = 0
+                fun finish() {
+                    try {
+                        web.evaluateJavascript(BrowserScripts.scrollToScript(0), null)
+                    } catch (_: Throwable) {
+                    }
+                    Thread {
+                        val path = ScreenshotSaver.save(app, big, BrowserUrl.hostOf(url).ifBlank { "page" })
+                        try {
+                            big.recycle()
+                        } catch (_: Throwable) {
+                        }
+                        onMain {
+                            capturingShot = false
+                            if (path != null) showNotice("Screenshot saved: " + path) else showNotice("Could not save the screenshot")
+                        }
+                    }.start()
+                }
+                fun next() {
+                    if (disposed || tab.id !in views) {
+                        capturingShot = false
+                        try {
+                            big.recycle()
+                        } catch (_: Throwable) {
+                        }
+                        return
+                    }
+                    if (index >= offsets.size) {
+                        finish()
+                        return
+                    }
+                    val offset = offsets[index]
+                    try {
+                        web.evaluateJavascript(BrowserScripts.scrollToScript(offset), null)
+                    } catch (_: Throwable) {
+                    }
+                    main.postDelayed({
+                        try {
+                            val viewH = web.height.coerceAtLeast(1)
+                            val rows = ScrollShot.rowsFor(offset, viewH, total)
+                            if (rows > 0) {
+                                val shot = Bitmap.createBitmap(width, viewH, Bitmap.Config.ARGB_8888)
+                                val c = Canvas(shot)
+                                web.draw(c)
+                                val crop = Bitmap.createBitmap(shot, 0, 0, width, rows.coerceAtMost(viewH))
+                                canvas.drawBitmap(crop, 0f, offset.toFloat(), null)
+                                crop.recycle()
+                                shot.recycle()
+                            }
+                        } catch (_: Throwable) {
+                        }
+                        index++
+                        showNotice("Capturing " + index + "/" + offsets.size)
+                        main.postDelayed({ next() }, 60L)
+                    }, 280L)
+                }
+                next()
+            }
+        } catch (_: Throwable) {
+            capturingShot = false
+            showNotice("Could not capture this page")
+        }
+    }
+
+    // ---- Ad-blocking extras ----
+
+    fun toggleBlockAllAds(host: String) {
+        if (host.isBlank()) return
+        val current = AdRules.action(app, host)
+        val next = if (current == AdSiteAction.BLOCK) AdSiteAction.DEFAULT else AdSiteAction.BLOCK
+        setSiteAdRule(host, AdSiteKind.SITE, next, true)
+    }
+
+    fun toggleImagesBlockedAll() {
+        val next = !Prefs.imagesBlockedAll(app)
+        Prefs.setImagesBlockedAll(app, next)
+        applyAllViews()
+        dataVersion += 1
+        showNotice(if (next) "Images blocked on all sites" else "Images allowed again")
+    }
+
+    fun setTabBarPos(pos: String) {
+        Prefs.setTabBarPos(app, pos)
+        dataVersion += 1
+    }
+
+    fun setTabViewMode(mode: String) {
+        Prefs.setTabViewMode(app, mode)
+        dataVersion += 1
+    }
+
+    fun setSiteJavaScript(host: String, enabled: Boolean) {
+        if (host.isBlank()) return
+        SitePerms.setJavaScript(app, host, enabled)
+        siteSettingsChanged(host)
+        showNotice(if (enabled) "JavaScript on for " + host else "JavaScript off for " + host)
+    }
+
+    // ---- Downloads from the page ----
+
+    fun downloadPageVideo(tab: BrowserTab) {
+        BrowserDownloads.pageVideo(app, tab, uaOf(tab)) { msg -> showNotice(msg) }
+    }
+
+    fun downloadAllMedia(tab: BrowserTab) {
+        BrowserDownloads.batch(app, tab, tab.media, uaOf(tab)) { msg -> showNotice(msg) }
+    }
+
+    fun saveImages(tab: BrowserTab, urls: List<String>) {
+        BrowserDownloads.images(app, tab, urls, uaOf(tab)) { msg -> showNotice(msg) }
     }
 
     companion object {

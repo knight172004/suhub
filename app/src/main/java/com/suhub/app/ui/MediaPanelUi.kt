@@ -291,6 +291,30 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                     enabled = visible.any { it.id in selected && it.downloadable },
                     modifier = Modifier.height(Tokens.Button.dp)
                 ) { Text("Download") }
+                Spacer(Modifier.width(Tokens.Space8.dp))
+                OutlinedButton(
+                    onClick = {
+                        val all = (visible + siteList).distinctBy { it.id }.filter { it.downloadable }
+                        if (all.isEmpty()) {
+                            note = "Nothing to download"
+                        } else {
+                            val outcome = MediaDetector.queueSelected(
+                                context.applicationContext,
+                                all,
+                                chosen,
+                                customName
+                            )
+                            note = buildString {
+                                append("Added " + outcome.added)
+                                if (outcome.skipped > 0) append(", duplicates " + outcome.skipped)
+                                if (outcome.refused > 0) append(", refused " + outcome.refused)
+                            }
+                            selected = emptySet()
+                        }
+                    },
+                    enabled = visible.any { it.downloadable },
+                    modifier = Modifier.height(Tokens.Button.dp)
+                ) { Text("Download all") }
                 note?.let { text ->
                     Spacer(Modifier.width(Tokens.Space12.dp))
                     Text(

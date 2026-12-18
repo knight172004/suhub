@@ -5,6 +5,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.suhub.app.Prefs
 import java.io.ByteArrayInputStream
 import java.util.Locale
 
@@ -55,7 +56,10 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
             }
         }
         val pageHost = BrowserUrl.hostOf(pageUrl)
-        if (pageHost.isNotEmpty() && !SitePerms.images(host.appContext, pageHost) && isImageRequest(request, url)) {
+        if ((Prefs.imagesBlockedAll(host.appContext) ||
+                (pageHost.isNotEmpty() && !SitePerms.images(host.appContext, pageHost))) &&
+            isImageRequest(request, url)
+        ) {
             return empty()
         }
         val accept = header(request.requestHeaders, "Accept")

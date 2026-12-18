@@ -19,6 +19,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,7 +65,6 @@ fun DownloadToolsCard() {
     var limit by remember { mutableStateOf(Prefs.speedLimitKbps(context)) }
     var limitMenu by remember { mutableStateOf(false) }
     var fragments by remember { mutableStateOf(Prefs.fragments(context)) }
-    var fragmentsMenu by remember { mutableStateOf(false) }
     var wifiOnly by remember { mutableStateOf(Prefs.wifiOnly(context)) }
     var reliable by remember { mutableStateOf(Prefs.reliableBackground(context)) }
     var batteryOk by remember { mutableStateOf(BatteryOpt.ignoring(context)) }
@@ -176,38 +176,31 @@ fun DownloadToolsCard() {
                 }
             }
         }
-        Box {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(Tokens.Row.dp)
-                    .clickable { fragmentsMenu = true }
-            ) {
-                Text("Fragments", modifier = Modifier.weight(1f))
-                Text(
-                    text = Fragments.label(fragments),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Icon(
-                    imageVector = Icons.Filled.ArrowDropDown,
-                    contentDescription = "Fragments",
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-            DropdownMenu(expanded = fragmentsMenu, onDismissRequest = { fragmentsMenu = false }) {
-                Fragments.choices.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(Fragments.label(option)) },
-                        onClick = {
-                            fragments = option
-                            Prefs.setFragments(context, option)
-                            fragmentsMenu = false
-                        }
-                    )
-                }
-            }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(Tokens.Row.dp)
+        ) {
+            Text("Fast download", modifier = Modifier.weight(1f))
+            Text(
+                text = Fragments.label(fragments),
+                color = MaterialTheme.colorScheme.primary
+            )
         }
+        Slider(
+            value = fragments.toFloat(),
+            onValueChange = { fragments = Fragments.normalize(it.toInt()) },
+            onValueChangeFinished = { Prefs.setFragments(context, fragments) },
+            valueRange = Fragments.MIN.toFloat()..Fragments.MAX.toFloat(),
+            steps = Fragments.MAX - Fragments.MIN - 1,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = "2x to 30x: parallel connections for direct files and yt-dlp fragments.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().height(Tokens.Row.dp)

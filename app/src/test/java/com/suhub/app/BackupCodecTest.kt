@@ -132,7 +132,7 @@ class BackupCodecTest {
         assertNotNull(decoded)
         val d = decoded!!.settings
         assertEquals(0, d.speedLimitKbps)
-        assertEquals(8, d.fragments)
+        assertEquals(30, d.fragments)
         assertEquals(Templates.DEFAULT, d.filenameTemplate)
         assertEquals("mp3", d.audioContainer)
         assertEquals(3000 % 1440, d.scheduleMinutes)

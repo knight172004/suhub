@@ -251,7 +251,7 @@ class DownloadService : Service() {
     private fun engineAttempts(task: Task): List<EngineAttempt> {
         val attempts = ArrayList<EngineAttempt>()
         val page = task.referer.trim()
-        if (page.isNotEmpty() && BrowserUrl.isHttp(page) && page != task.url &&
+        if (page.isNotEmpty() && BrowserUrl.isHttp(page) &&
             !MediaClassifier.isDirectFile(page, null)
         ) {
             attempts.add(EngineAttempt(page, true))

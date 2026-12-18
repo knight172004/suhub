@@ -913,4 +913,36 @@ object BrowserScripts {
   }
 })();
 """
+
+    fun imagesScript(): String = """
+(function(){
+  try {
+    var out = [];
+    var seen = {};
+    var imgs = document.querySelectorAll('img, picture source');
+    for (var i = 0; i < imgs.length && out.length < 300; i++) {
+      var el = imgs[i];
+      var src = '';
+      try {
+        src = el.currentSrc || el.src || el.getAttribute('src') || '';
+        if (!src && el.getAttribute && el.getAttribute('srcset')) {
+          src = el.getAttribute('srcset').split(',')[0].trim().split(' ')[0] || '';
+        }
+        if (src) src = new URL(src, location.href).href;
+      } catch (e) { src = ''; }
+      if (!src || (src.indexOf('http://') !== 0 && src.indexOf('https://') !== 0)) continue;
+      if (seen[src]) continue;
+      seen[src] = 1;
+      out.push(src);
+    }
+    SuhubBridge.images(JSON.stringify(out));
+  } catch (e) {
+    try { SuhubBridge.images('[]'); } catch (e2) {}
+  }
+})();
+"""
+
+    fun scrollToScript(y: Int) = "(function(){try{window.scrollTo(0," + y.toString() + ");}catch(e){}})();"
+
+    fun docHeightScript(): String = "(function(){try{return Math.max(document.documentElement.scrollHeight||0, document.body?document.body.scrollHeight:0);}catch(e){return 0;}})();"
 }
