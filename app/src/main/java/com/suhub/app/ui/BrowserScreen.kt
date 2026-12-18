@@ -132,6 +132,7 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
     var translateOpen by remember { mutableStateOf(false) }
     var pdfUri by remember { mutableStateOf<String?>(null) }
     var layoutTick by remember { mutableStateOf(0) }
+    var refreshView by remember { mutableStateOf<PullRefreshLayout?>(null) }
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
@@ -182,6 +183,11 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
             delay(2200)
             controller.notice = null
         }
+    }
+
+    LaunchedEffect(active?.id, active?.loading, cleanMode) {
+        val refresh = refreshView ?: return@LaunchedEffect
+        if (active?.loading == false) refresh.isRefreshing = false
     }
 
     LaunchedEffect(editing) {
@@ -595,9 +601,31 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
             ) {
                 AndroidView(
                     factory = { ctx ->
-                        FrameLayout(ctx).also { frame ->
-                            frame.post { controller.attach(frame) }
+                        val refresh = PullRefreshLayout(ctx)
+                        val frame = FrameLayout(ctx)
+                        refresh.addView(
+                            frame,
+                            android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                        refresh.onRefreshAction = {
+                            val tab = controller.activeTab()
+                            if (tab != null && tab.url != null && !tab.showHome) {
+                                refresh.isRefreshing = true
+                                controller.reload(tab)
+                            } else {
+                                refresh.isRefreshing = false
+                            }
                         }
+                        refreshView = refresh
+                        frame.post { controller.attach(frame) }
+                        refresh
+                    },
+                    update = { refresh ->
+                        val tab = controller.activeTab()
+                        refresh.isEnabled = !cleanMode && tab != null && tab.url != null && !tab.showHome
                     },
                     modifier = Modifier.fillMaxSize()
                 )
