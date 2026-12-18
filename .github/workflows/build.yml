@@ -38,10 +38,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle 9.6
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '9.6.0'
 
       - name: Install Android SDK packages
         run: |
@@ -52,7 +52,7 @@ jobs:
           echo "sdkmanager: $SDKMANAGER"
           if [ -z "$SDKMANAGER" ]; then echo "no sdkmanager found"; exit 1; fi
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platforms;android-34" "platform-tools"
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0" "platforms;android-36" "platform-tools"
 
       - name: Decode release keystore
         env:
