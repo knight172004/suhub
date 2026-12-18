@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -132,16 +134,24 @@ private val SuhubShapes = Shapes(
     small = RoundedCornerShape(Tokens.Radius12.dp),
     medium = RoundedCornerShape(Tokens.Radius20.dp),
     large = RoundedCornerShape(Tokens.Radius28.dp),
-    extraLarge = RoundedCornerShape(Tokens.Radius28.dp)
+    extraLarge = RoundedCornerShape(32.dp),
+    largeIncreased = RoundedCornerShape(32.dp),
+    extraLargeIncreased = RoundedCornerShape(40.dp),
+    extraExtraLarge = RoundedCornerShape(48.dp)
 )
 
 private fun isNight(context: Context): Boolean =
     (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
         Configuration.UI_MODE_NIGHT_YES
 
-/** Dark is the app's identity; light, true black and wallpaper colour are settings. */
+/**
+ * Dark is the app's identity; light, true black and wallpaper colour are settings.
+ * The Material 3 Expressive theme supplies the springy motion scheme and expressive
+ * shapes; when reduce motion is on (or the phone turns animations off) the calmer
+ * standard motion scheme is used instead.
+ */
 @Composable
-fun SuhubTheme(mode: String = ThemeMode.DARK, content: @Composable () -> Unit) {
+fun SuhubTheme(mode: String = ThemeMode.DARK, motion: Boolean = true, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val scheme = when (mode) {
         ThemeMode.LIGHT -> LightScheme
@@ -155,8 +165,9 @@ fun SuhubTheme(mode: String = ThemeMode.DARK, content: @Composable () -> Unit) {
         }
         else -> DarkScheme
     }
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = scheme,
+        motionScheme = if (motion) MotionScheme.expressive() else MotionScheme.standard(),
         shapes = SuhubShapes,
         typography = Typography(),
         content = content

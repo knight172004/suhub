@@ -86,6 +86,7 @@ fun LibraryScreen(
     val selected = remember { mutableStateListOf<String>() }
     var createDialog by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+    var pdfUri by remember { mutableStateOf<String?>(null) }
 
     val done = state.tasks.filter { it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
     val all = remember(done) { Library.files(done) }
@@ -107,6 +108,12 @@ fun LibraryScreen(
                 onOpenTool(id)
             }
         )
+        return
+    }
+
+    val openPdf = pdfUri
+    if (openPdf != null) {
+        PdfViewerOverlay(uri = openPdf, onClose = { pdfUri = null })
         return
     }
 
@@ -274,6 +281,7 @@ fun LibraryScreen(
                             moveError = null
                             moveTarget = file.task
                         },
+                        onPdf = { uri -> pdfUri = uri },
                         selectMode = selectMode,
                         selected = selected.contains(file.task.id),
                         onToggleSelect = {
@@ -363,6 +371,7 @@ private fun LibraryRow(
     onPlay: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
+    onPdf: (String) -> Unit = {},
     selectMode: Boolean = false,
     selected: Boolean = false,
     onToggleSelect: () -> Unit = {}
@@ -422,7 +431,17 @@ private fun LibraryRow(
                         modifier = Modifier.size(Tokens.Icon24.dp)
                     )
                 }
+                val isPdf = task.fileName.endsWith(".pdf", ignoreCase = true) && !task.fileUri.isNullOrBlank()
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (isPdf) {
+                        DropdownMenuItem(
+                            text = { Text("Open in PDF viewer") },
+                            onClick = {
+                                menu = false
+                                onPdf(task.fileUri ?: "")
+                            }
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Open with") },
                         onClick = {

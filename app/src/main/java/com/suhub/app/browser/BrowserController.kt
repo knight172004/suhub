@@ -1487,6 +1487,11 @@ class BrowserController(private val context: Context) : BrowserHost {
         }
     }
 
+    /** Shows Suhub's start page over the active tab without closing or reloading it. */
+    fun goHome() {
+        activeTab()?.let { showBrowserHome(it) }
+    }
+
     private fun showBrowserHome(tab: BrowserTab) {
         if (tab.url == null) return
         tab.showHome = true

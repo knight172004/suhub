@@ -19,10 +19,11 @@ object DownloadErrors {
     const val MANIFEST = "Unavailable manifest"
     const val UNSUPPORTED = "Unsupported stream"
     const val DRM = "DRM protected"
+    const val NO_VARIANT = FormatSelect.NO_VARIANT
     const val TIMEOUT = "Connection timed out"
     const val FAILED = "Download failed"
 
-    private val known = setOf(LOGIN, ACCESS, HOTLINK, EXPIRED, MANIFEST, UNSUPPORTED, DRM, TIMEOUT, FAILED)
+    private val known = setOf(LOGIN, ACCESS, HOTLINK, EXPIRED, MANIFEST, UNSUPPORTED, DRM, NO_VARIANT, TIMEOUT, FAILED)
 
     /** The first meaningful line of an engine or server error, with the ERROR prefix removed. */
     private fun firstLine(raw: String?): String =
@@ -47,6 +48,7 @@ object DownloadErrors {
         if (text.isEmpty()) return FAILED
         val lower = text.lowercase(Locale.US)
         if (lower.contains("timed out") || lower.contains("timeout")) return TIMEOUT
+        if (FormatSelect.isImageOnlyError(lower)) return NO_VARIANT
         val expiredWords = lower.contains("token expired") || lower.contains("expired token") ||
             lower.contains("expired url") || lower.contains("link expired") ||
             lower.contains("session expired") || lower.contains("signature expired")

@@ -284,6 +284,10 @@ class DownloadService : Service() {
         for ((option, value) in args) {
             request.addOption(option, value)
         }
+        if (FormatSelect.isStream(attempt.url)) {
+            val (option, value) = FormatSelect.hlsPreferArg(Engine.isFfmpegReady)
+            request.addOption(option, value)
+        }
 
         val templateQuality = task.quality.ifBlank {
             if (task.mode == Mode.AUDIO) "audio" else "video"
@@ -307,7 +311,7 @@ class DownloadService : Service() {
             Mode.AUDIO -> {
                 val container = task.audioContainer.trim().lowercase()
                 val audioContainer = if (container in AUDIO_CONTAINERS) container else "mp3"
-                request.addOption("-f", customFormat ?: "ba/b")
+                request.addOption("-f", FormatSelect.selector(audio = true, custom = customFormat))
                 request.addOption("-x")
                 request.addOption("--audio-format", audioContainer)
                 if (audioContainer != "flac") request.addOption("--audio-quality", "0")
@@ -315,7 +319,7 @@ class DownloadService : Service() {
                 request.addOption("--add-metadata")
             }
             Mode.VIDEO -> {
-                request.addOption("-f", customFormat ?: "bv*+ba/b")
+                request.addOption("-f", FormatSelect.selector(audio = false, custom = customFormat))
                 request.addOption("--merge-output-format", "mp4")
                 val subLangs = Prefs.subtitleLangs(this)
                 if (subLangs.isNotEmpty()) {
@@ -500,7 +504,11 @@ class DownloadService : Service() {
                     }
                     return
                 }
-                val message = DownloadErrors.message(t.message, hadReferer = task.referer.isNotBlank())
+                val message = if (task.mode == Mode.VIDEO && FormatSelect.isImageOnlyError(t.message)) {
+                    FormatSelect.refusalMessage(t.message)
+                } else {
+                    DownloadErrors.message(t.message, hadReferer = task.referer.isNotBlank())
+                }
                 Queue.update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
                 }

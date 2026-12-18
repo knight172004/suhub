@@ -13,7 +13,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -186,7 +185,7 @@ fun AdBlockerDashboard(controller: BrowserController?, onClose: () -> Unit) {
                                 ) { Text("Update now") }
                                 if (updating) {
                                     Spacer(Modifier.padding(horizontal = Tokens.Space8.dp))
-                                    CircularProgressIndicator(modifier = Modifier.height(20.dp).padding(horizontal = Tokens.Space8.dp), strokeWidth = 2.dp)
+                                    SuhubLoading(modifier = Modifier.height(20.dp).padding(horizontal = Tokens.Space8.dp))
                                 }
                                 Spacer(Modifier.weight(1f))
                                 TextButton(onClick = {

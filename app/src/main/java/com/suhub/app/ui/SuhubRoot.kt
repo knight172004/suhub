@@ -105,7 +105,11 @@ fun SuhubRoot() {
         TabItem("Tools", Icons.Filled.Build)
     )
 
-    SuhubTheme(mode = themeMode) {
+    val motionOn = com.suhub.app.Motion.allowed(
+        Prefs.reduceMotion(context),
+        com.suhub.app.Motion.systemAnimations(context)
+    )
+    SuhubTheme(mode = themeMode, motion = motionOn) {
         NotificationAsk()
         if (locked) {
             AppLockScreen()
@@ -157,7 +161,7 @@ fun SuhubRoot() {
                             onPlay = playNow,
                             onOpenBrowser = { tabIndex = 2 }
                         )
-                        2 -> BrowserScreen(browserController)
+                        2 -> BrowserScreen(browserController) { index -> tabIndex = index }
                         3 -> LibraryScreen(
                             onPlay = playNow,
                             onGoHome = { tabIndex = 0 },

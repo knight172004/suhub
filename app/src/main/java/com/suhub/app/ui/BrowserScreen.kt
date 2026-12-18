@@ -3,12 +3,16 @@ package com.suhub.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,9 +35,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -63,6 +78,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +100,7 @@ import com.suhub.app.browser.AdSiteAction
 import com.suhub.app.browser.BrowserBack
 import com.suhub.app.browser.BrowserController
 import com.suhub.app.browser.BrowserHandoff
+import com.suhub.app.browser.BrowserLayout
 import com.suhub.app.browser.BrowserStore
 import com.suhub.app.browser.BrowserUrl
 import com.suhub.app.browser.MediaDetector
@@ -92,7 +109,7 @@ import com.suhub.app.browser.TranslationUrl
 import kotlinx.coroutines.delay
 
 @Composable
-fun BrowserScreen(controller: BrowserController) {
+fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) {
     val context = LocalContext.current
     val view = LocalView.current
     val focusManager = LocalFocusManager.current
@@ -104,9 +121,28 @@ fun BrowserScreen(controller: BrowserController) {
     var cleanMode by remember { mutableStateOf(false) }
     var oneHanded by remember { mutableStateOf(false) }
     var translateOpen by remember { mutableStateOf(false) }
+    var pdfUri by remember { mutableStateOf<String?>(null) }
+    var layoutTick by remember { mutableStateOf(0) }
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Throwable) {
+            }
+            pdfUri = uri.toString()
+        }
+    }
     val active = controller.activeTab()
     val version = controller.dataVersion
-    val tabBarPos = remember(version, overlay) { Prefs.tabBarPos(context) }
+    val tabBarPos = remember(version, overlay, layoutTick) { Prefs.tabBarPos(context) }
+    val toolbarPos = remember(version, overlay, layoutTick) { Prefs.browserToolbarPos(context) }
+    val toolbarItems = remember(version, overlay, layoutTick) { Prefs.browserToolbar(context) }
+    val addressPos = remember(version, overlay, layoutTick) { Prefs.addressBarPos(context) }
+    val menuOrder = remember(version, overlay, layoutTick) { Prefs.browserMenuOrder(context) }
+    val menuHidden = remember(version, overlay, layoutTick) { Prefs.browserMenuHidden(context) }
+    val leftEdge = remember(version, overlay, layoutTick) { Prefs.gestureLeftEdge(context) }
+    val rightEdge = remember(version, overlay, layoutTick) { Prefs.gestureRightEdge(context) }
+    val longPressAction = remember(version, overlay, layoutTick) { Prefs.gestureLongPress(context) }
     val pendingLink by BrowserHandoff.pending.collectAsState()
     val detectedList by MediaDetector.resources.collectAsState()
     val detectedSite = BrowserUrl.hostOf(active?.url)
@@ -178,6 +214,120 @@ fun BrowserScreen(controller: BrowserController) {
         }
     }
 
+    val runAction: (String) -> Unit = { id ->
+        when (id) {
+            "back" -> controller.activeTab()?.let { controller.back(it) }
+            "forward" -> controller.activeTab()?.let { controller.forward(it) }
+            "home" -> controller.goHome()
+            "tabs" -> overlay = "tabs"
+            "menu" -> menuOpen = true
+            "refresh" -> controller.activeTab()?.let { if (it.loading) controller.stop(it) else controller.reload(it) }
+            "newtab" -> controller.newTab(false)
+            "search" -> {
+                address = if (active?.showHome == true) "" else (active?.url ?: "")
+                editing = true
+            }
+            "downloads" -> onOpenTab(1)
+            "bookmarks" -> overlay = "bookmarks"
+            "history" -> overlay = "history"
+            "reader" -> active?.let {
+                controller.requestReader(it)
+                overlay = "reader"
+            }
+            "translate" -> translateOpen = true
+            "settings" -> overlay = "browser_settings"
+            "adblock" -> overlay = "adblock"
+        }
+    }
+
+    val addressBar: @Composable (Modifier) -> Unit = { mod ->
+        if (editing) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    modifier = mod.focusRequester(focusRequester),
+                    placeholder = { Text("Search or URL", maxLines = 1, fontSize = 14.sp) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface),
+                    shape = RoundedCornerShape(Tokens.Radius28.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = {
+                        val tab = controller.activeTab()
+                        if (tab != null && address.isNotBlank()) controller.navigateInput(tab, address)
+                        editing = false
+                        focusManager.clearFocus()
+                    })
+                )
+            }
+        } else {
+            val pageUrl = if (active?.showHome == true) null else active?.url
+            val host = BrowserUrl.hostOf(pageUrl)
+            val shieldOn = pageUrl != null && host.isNotEmpty() &&
+                AdBlocker.blockingOnFor(context, host)
+            Surface(
+                shape = RoundedCornerShape(Tokens.Radius28.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = mod
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(Tokens.Radius28.dp))
+                    .clickable {
+                        address = pageUrl ?: ""
+                        editing = true
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Tokens.Space12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = ImageVector.vectorResource(R.drawable.ic_globe_24),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(Tokens.Space8.dp))
+                    Text(
+                        text = if (pageUrl == null) "Search or URL" else BrowserUrl.displayUrl(pageUrl),
+                        color = if (pageUrl == null) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (pageUrl != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { overlay = "adblock" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(
+                                    if (shieldOn) R.drawable.ic_shield_24 else R.drawable.ic_shield_off_24
+                                ),
+                                contentDescription = if (shieldOn) "Shield on" else "Shield off",
+                                tint = if (shieldOn) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     val topBar: @Composable () -> Unit = {
         Row(
             modifier = Modifier
@@ -210,93 +360,10 @@ fun BrowserScreen(controller: BrowserController) {
                 Icon(Icons.Filled.ArrowForward, contentDescription = "Forward", modifier = Modifier.size(Tokens.Icon24.dp))
             }
 
-            if (editing) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    OutlinedTextField(
-                        value = address,
-                        onValueChange = { address = it },
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester),
-                        placeholder = { Text("Search or URL", maxLines = 1, fontSize = 14.sp) },
-                        singleLine = true,
-                        textStyle = TextStyle(fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface),
-                        shape = RoundedCornerShape(Tokens.Radius28.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = {
-                            val tab = controller.activeTab()
-                            if (tab != null && address.isNotBlank()) controller.navigateInput(tab, address)
-                            editing = false
-                            focusManager.clearFocus()
-                        })
-                    )
-                }
+            if (addressPos == "top") {
+                addressBar(Modifier.weight(1f))
             } else {
-                val pageUrl = if (active?.showHome == true) null else active?.url
-                val host = BrowserUrl.hostOf(pageUrl)
-                val shieldOn = pageUrl != null && host.isNotEmpty() &&
-                    AdBlocker.blockingOnFor(context, host)
-                Surface(
-                    shape = RoundedCornerShape(Tokens.Radius28.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(Tokens.Radius28.dp))
-                        .clickable {
-                            address = pageUrl ?: ""
-                            editing = true
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = Tokens.Space12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = ImageVector.vectorResource(R.drawable.ic_globe_24),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(Tokens.Space8.dp))
-                        Text(
-                            text = if (pageUrl == null) "Search or URL" else BrowserUrl.displayUrl(pageUrl),
-                            color = if (pageUrl == null) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (pageUrl != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .clickable { overlay = "adblock" },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = ImageVector.vectorResource(
-                                        if (shieldOn) R.drawable.ic_shield_24 else R.drawable.ic_shield_off_24
-                                    ),
-                                    contentDescription = if (shieldOn) "Shield on" else "Shield off",
-                                    tint = if (shieldOn) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                Spacer(Modifier.weight(1f))
             }
 
             Box(
@@ -358,218 +425,111 @@ fun BrowserScreen(controller: BrowserController) {
                 }
                 val pageHost = BrowserUrl.hostOf(if (active?.showHome == true) null else active?.url)
                 val javaScriptOn = pageHost.isNotEmpty() && SitePerms.javaScript(context, pageHost)
+                val siteAdsBlocked = pageHost.isNotEmpty() && AdRules.action(context, pageHost) == AdSiteAction.BLOCK
+                val imagesBlockedAll = Prefs.imagesBlockedAll(context)
+                val shieldOnSite = pageHost.isNotEmpty() && Prefs.isShieldOn(context, pageHost)
+                val canBookmark = active?.url != null
+                val bookmarked = canBookmark && BrowserStore.isBookmarked(context, active?.url ?: "")
+                val entries = ArrayList<BrowserMenuItem>()
+                entries.add(BrowserMenuItem("reload", if (active?.loading == true) "Stop" else "Reload", active?.url != null) {
+                    active?.let { if (it.loading) controller.stop(it) else controller.reload(it) }
+                })
+                entries.add(BrowserMenuItem("newtab", "New tab", true) { controller.newTab(false) })
+                entries.add(BrowserMenuItem("newprivate", "New private tab", controller.tabs.size < BrowserStore.MAX_TABS) {
+                    controller.newTab(true)
+                })
+                entries.add(BrowserMenuItem("tabs", "Tabs", true) { overlay = "tabs" })
+                entries.add(BrowserMenuItem("undoclose", "Undo close tab", controller.lastClosed != null) { controller.undoClose() })
+                entries.add(BrowserMenuItem("pagevideo", "Download video from page", active?.url != null && !active.showHome) {
+                    active?.let { controller.downloadPageVideo(it) }
+                })
+                entries.add(BrowserMenuItem("allmedia", "Download all detected media", active != null && active.media.isNotEmpty()) {
+                    active?.let { controller.downloadAllMedia(it) }
+                })
+                entries.add(BrowserMenuItem("translate", "Translate page", active?.url != null && !active.showHome) {
+                    translateOpen = true
+                })
+                entries.add(BrowserMenuItem("images", "Images on this page", active?.url != null && !active.showHome) {
+                    active?.let {
+                        controller.requestPageImages(it)
+                        overlay = "images"
+                    }
+                })
+                entries.add(BrowserMenuItem("screenshot", "Scrolling screenshot", active?.url != null && !active.showHome) {
+                    active?.let { controller.captureScrollingShot(it) }
+                })
+                entries.add(BrowserMenuItem("clean", "Clean mode", true) {
+                    cleanMode = true
+                    controller.showNotice("Swipe down from the top to show the bars")
+                })
+                entries.add(BrowserMenuItem("onehand", "One-handed mode", true) { oneHanded = !oneHanded })
+                if (pageHost.isNotEmpty()) {
+                    entries.add(BrowserMenuItem("blockads", if (siteAdsBlocked) "Reset site ad block" else "Block all ads on this site", true) {
+                        controller.toggleBlockAllAds(pageHost)
+                    })
+                    entries.add(BrowserMenuItem("blockscripts", if (javaScriptOn) "Block scripts on this site" else "Allow scripts on this site", true) {
+                        controller.setSiteJavaScript(pageHost, !javaScriptOn)
+                    })
+                }
+                entries.add(BrowserMenuItem("blockimages", if (imagesBlockedAll) "Allow images on all sites" else "Block images on all sites", true) {
+                    controller.toggleImagesBlockedAll()
+                })
+                entries.add(BrowserMenuItem("shield", if (shieldOnSite) "Shield off on this site" else "Shield on this site", pageHost.isNotEmpty()) {
+                    active?.let { controller.toggleShield(it) }
+                })
+                entries.add(BrowserMenuItem("bookmarks", "Bookmarks", true) { overlay = "bookmarks" })
+                entries.add(BrowserMenuItem("history", "History", true) { overlay = "history" })
+                entries.add(BrowserMenuItem("bookmark", if (bookmarked) "Remove bookmark" else "Add bookmark", canBookmark) {
+                    controller.toggleBookmark()
+                })
+                entries.add(BrowserMenuItem("reader", "Reader mode", active?.url != null) {
+                    active?.let {
+                        controller.requestReader(it)
+                        overlay = "reader"
+                    }
+                })
+                entries.add(BrowserMenuItem("offline", "Save page offline", active?.url != null) {
+                    active?.let { controller.requestSaveOffline(it) }
+                })
+                entries.add(BrowserMenuItem("desktop", if (Prefs.desktopMode(context)) "Desktop mode: On" else "Desktop mode: Off", true) {
+                    controller.setDesktopMode(!Prefs.desktopMode(context))
+                })
+                entries.add(BrowserMenuItem("detect", if (Prefs.browserDetect(context)) "Auto-detect media: On" else "Auto-detect media: Off", true) {
+                    controller.setMediaAutoDetect(!Prefs.browserDetect(context))
+                })
+                entries.add(BrowserMenuItem("detected", "Detected media", true) { overlay = "detected" })
+                entries.add(BrowserMenuItem("media", "Media on this page", true) { overlay = "media" })
+                entries.add(BrowserMenuItem("network", "Network requests", true) { overlay = "network" })
+                entries.add(BrowserMenuItem("pdf", "Open PDF file", true) { pdfPicker.launch(arrayOf("application/pdf")) })
+                entries.add(BrowserMenuItem("settings", "Browser settings", true) { overlay = "browser_settings" })
+                entries.add(BrowserMenuItem("savedpages", "Saved pages", true) { overlay = "offline" })
+                entries.add(BrowserMenuItem("cookies", "Cookies", true) { overlay = "cookies" })
+                entries.add(BrowserMenuItem("adblock", "Ad blocker", true) { overlay = "adblock" })
+                entries.add(BrowserMenuItem("pick", "Pick element to hide", active?.url != null && !active.showHome) {
+                    active?.let { controller.startElementPicker(it) }
+                })
+                entries.add(BrowserMenuItem("siteinfo", "Site info", true) { overlay = "sites" })
+                entries.add(BrowserMenuItem("customize", "Customize browser", true) {
+                    layoutTick += 1
+                    overlay = "customize"
+                })
+                entries.add(BrowserMenuItem("closetab", "Close tab", true) {
+                    active?.let { controller.closeTab(it.id) }
+                })
+                val ordered = (menuOrder.mapNotNull { id -> entries.firstOrNull { it.id == id } } +
+                    entries.filter { entry -> menuOrder.none { it == entry.id } })
+                    .filter { it.id !in menuHidden }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(if (active?.loading == true) "Stop" else "Reload") },
-                        onClick = {
-                            menuOpen = false
-                            active?.let { if (it.loading) controller.stop(it) else controller.reload(it) }
-                        },
-                        enabled = active?.url != null
-                    )
-                    DropdownMenuItem(text = { Text("New tab") }, onClick = {
-                        menuOpen = false
-                        controller.newTab(false)
-                    })
-                    DropdownMenuItem(
-                        text = { Text("New private tab") },
-                        onClick = {
-                            menuOpen = false
-                            controller.newTab(true)
-                        },
-                        enabled = controller.tabs.size < BrowserStore.MAX_TABS
-                    )
-                    DropdownMenuItem(text = { Text("Tabs") }, onClick = {
-                        menuOpen = false
-                        overlay = "tabs"
-                    })
-                    DropdownMenuItem(
-                        text = { Text("Undo close tab") },
-                        onClick = {
-                            menuOpen = false
-                            controller.undoClose()
-                        },
-                        enabled = controller.lastClosed != null
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Download video from page") },
-                        onClick = {
-                            menuOpen = false
-                            active?.let { controller.downloadPageVideo(it) }
-                        },
-                        enabled = active?.url != null && !active.showHome
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Download all detected media") },
-                        onClick = {
-                            menuOpen = false
-                            active?.let { controller.downloadAllMedia(it) }
-                        },
-                        enabled = active != null && active.media.isNotEmpty()
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Translate page") },
-                        onClick = {
-                            menuOpen = false
-                            translateOpen = true
-                        },
-                        enabled = active?.url != null && !active.showHome
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Images on this page") },
-                        onClick = {
-                            menuOpen = false
-                            active?.let {
-                                controller.requestPageImages(it)
-                                overlay = "images"
-                            }
-                        },
-                        enabled = active?.url != null && !active.showHome
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Scrolling screenshot") },
-                        onClick = {
-                            menuOpen = false
-                            active?.let { controller.captureScrollingShot(it) }
-                        },
-                        enabled = active?.url != null && !active.showHome
-                    )
-                    DropdownMenuItem(text = { Text("Clean mode") }, onClick = {
-                        menuOpen = false
-                        cleanMode = true
-                        controller.showNotice("Swipe down from the top to show the bars")
-                    })
-                    DropdownMenuItem(text = { Text("One-handed mode") }, onClick = {
-                        menuOpen = false
-                        oneHanded = !oneHanded
-                    })
-                    if (pageHost.isNotEmpty()) {
-                        val siteAdsBlocked = AdRules.action(context, pageHost) == AdSiteAction.BLOCK
+                    ordered.forEach { item ->
                         DropdownMenuItem(
-                            text = { Text(if (siteAdsBlocked) "Reset site ad block" else "Block all ads on this site") },
+                            text = { Text(item.label) },
                             onClick = {
                                 menuOpen = false
-                                controller.toggleBlockAllAds(pageHost)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (javaScriptOn) "Block scripts on this site" else "Allow scripts on this site") },
-                            onClick = {
-                                menuOpen = false
-                                controller.setSiteJavaScript(pageHost, !javaScriptOn)
-                            }
+                                item.action()
+                            },
+                            enabled = item.enabled
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text(if (Prefs.imagesBlockedAll(context)) "Allow images on all sites" else "Block images on all sites") },
-                        onClick = {
-                            menuOpen = false
-                            controller.toggleImagesBlockedAll()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (pageHost.isNotEmpty() && Prefs.isShieldOn(context, pageHost)) "Shield off on this site" else "Shield on this site") },
-                        onClick = {
-                            menuOpen = false
-                            active?.let { controller.toggleShield(it) }
-                        },
-                        enabled = pageHost.isNotEmpty()
-                    )
-                    DropdownMenuItem(text = { Text("Bookmarks") }, onClick = {
-                        menuOpen = false
-                        overlay = "bookmarks"
-                    })
-                    DropdownMenuItem(text = { Text("History") }, onClick = {
-                        menuOpen = false
-                        overlay = "history"
-                    })
-                    val canBookmark = active?.url != null
-                    val bookmarked = canBookmark && BrowserStore.isBookmarked(context, active?.url ?: "")
-                    DropdownMenuItem(
-                        text = { Text(if (bookmarked) "Remove bookmark" else "Add bookmark") },
-                        onClick = {
-                            menuOpen = false
-                            controller.toggleBookmark()
-                        },
-                        enabled = canBookmark
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Reader mode") },
-                        onClick = {
-                            menuOpen = false
-                            active?.let {
-                                controller.requestReader(it)
-                                overlay = "reader"
-                            }
-                        },
-                        enabled = active?.url != null
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Save page offline") },
-                        onClick = {
-                            menuOpen = false
-                            active?.let { controller.requestSaveOffline(it) }
-                        },
-                        enabled = active?.url != null
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (Prefs.desktopMode(context)) "Desktop mode: On" else "Desktop mode: Off") },
-                        onClick = {
-                            menuOpen = false
-                            controller.setDesktopMode(!Prefs.desktopMode(context))
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (Prefs.browserDetect(context)) "Auto-detect media: On" else "Auto-detect media: Off") },
-                        onClick = {
-                            menuOpen = false
-                            controller.setMediaAutoDetect(!Prefs.browserDetect(context))
-                        }
-                    )
-                    DropdownMenuItem(text = { Text("Detected media") }, onClick = {
-                        menuOpen = false
-                        overlay = "detected"
-                    })
-                    DropdownMenuItem(text = { Text("Media on this page") }, onClick = {
-                        menuOpen = false
-                        overlay = "media"
-                    })
-                    DropdownMenuItem(text = { Text("Network requests") }, onClick = {
-                        menuOpen = false
-                        overlay = "network"
-                    })
-                    DropdownMenuItem(text = { Text("Browser settings") }, onClick = {
-                        menuOpen = false
-                        overlay = "browser_settings"
-                    })
-                    DropdownMenuItem(text = { Text("Saved pages") }, onClick = {
-                        menuOpen = false
-                        overlay = "offline"
-                    })
-                    DropdownMenuItem(text = { Text("Cookies") }, onClick = {
-                        menuOpen = false
-                        overlay = "cookies"
-                    })
-                    DropdownMenuItem(text = { Text("Ad blocker") }, onClick = {
-                        menuOpen = false
-                        overlay = "adblock"
-                    })
-                    DropdownMenuItem(
-                        text = { Text("Pick element to hide") },
-                        onClick = {
-                            menuOpen = false
-                            active?.let { controller.startElementPicker(it) }
-                        },
-                        enabled = active?.url != null && !active.showHome
-                    )
-                    DropdownMenuItem(text = { Text("Site info") }, onClick = {
-                        menuOpen = false
-                        overlay = "sites"
-                    })
-                    DropdownMenuItem(text = { Text("Close tab") }, onClick = {
-                        menuOpen = false
-                        active?.let { controller.closeTab(it.id) }
-                    })
                 }
             }
         }
@@ -627,6 +587,44 @@ fun BrowserScreen(controller: BrowserController) {
                 if (active == null || active.url == null || active.showHome) {
                     StartPage(controller, version)
                 }
+                if (leftEdge != "none" && !cleanMode) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .fillMaxHeight()
+                            .width(16.dp)
+                            .pointerInput(leftEdge) {
+                                var total = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { total = 0f },
+                                    onHorizontalDrag = { _, dragAmount -> total += dragAmount },
+                                    onDragEnd = { if (total > 48f) runAction(leftEdge) }
+                                )
+                            }
+                    )
+                }
+                if (rightEdge != "none" && !cleanMode) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(16.dp)
+                            .pointerInput(rightEdge) {
+                                var total = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { total = 0f },
+                                    onHorizontalDrag = { _, dragAmount -> total += dragAmount },
+                                    onDragEnd = { if (total < -48f) runAction(rightEdge) }
+                                )
+                            }
+                    )
+                }
+                if (overlay == "customize") {
+                    BrowserCustomizeOverlay(controller) {
+                        overlay = ""
+                        layoutTick += 1
+                    }
+                }
                 if (overlay == "tabs") {
                     TabsOverlay(controller) { overlay = "" }
                 }
@@ -667,7 +665,21 @@ fun BrowserScreen(controller: BrowserController) {
                     ImagesOverlay(controller) { overlay = "" }
                 }
             }
+            if (!cleanMode && addressPos == "bottom") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(Tokens.Row.dp)
+                        .padding(horizontal = Tokens.Space4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    addressBar(Modifier.weight(1f))
+                }
+            }
             if (!cleanMode && tabBarPos == "bottom") TabStrip(controller) { overlay = "tabs" }
+            if (!cleanMode && toolbarPos == "bottom" && toolbarItems.isNotEmpty()) {
+                BrowserBottomToolbar(toolbarItems, onAction = runAction, onLongPress = { runAction(longPressAction) })
+            }
             if (!cleanMode && oneHanded) topBar()
         }
 
@@ -725,6 +737,11 @@ fun BrowserScreen(controller: BrowserController) {
             confirmButton = { TextButton(onClick = { translateOpen = false }) { Text("Cancel") } }
         )
     }
+
+    val pdf = pdfUri
+    if (pdf != null) {
+        PdfViewerOverlay(uri = pdf, onClose = { pdfUri = null })
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -780,6 +797,75 @@ private fun TabStrip(controller: BrowserController, onOpenTabs: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+private data class BrowserMenuItem(
+    val id: String,
+    val label: String,
+    val enabled: Boolean,
+    val action: () -> Unit
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BrowserBottomToolbar(
+    items: List<String>,
+    onAction: (String) -> Unit,
+    onLongPress: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(Tokens.Row.dp + 8.dp)
+                .combinedClickable(onClick = {}, onLongClick = onLongPress)
+                .padding(horizontal = Tokens.Space4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { id ->
+                IconButton(onClick = { onAction(id) }) {
+                    ToolbarActionIcon(id)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarActionIcon(id: String) {
+    val desc = BrowserLayout.toolbarLabel(id)
+    val size = Modifier.size(Tokens.Icon24.dp)
+    when (id) {
+        "home" -> Icon(Icons.Filled.Home, contentDescription = desc, modifier = size)
+        "tabs" -> Icon(Icons.Filled.List, contentDescription = desc, modifier = size)
+        "search" -> Icon(Icons.Filled.Search, contentDescription = desc, modifier = size)
+        "menu" -> Icon(Icons.Filled.MoreVert, contentDescription = desc, modifier = size)
+        "back" -> Icon(Icons.Filled.ArrowBack, contentDescription = desc, modifier = size)
+        "forward" -> Icon(Icons.Filled.ArrowForward, contentDescription = desc, modifier = size)
+        "newtab" -> Icon(Icons.Filled.Add, contentDescription = desc, modifier = size)
+        "refresh" -> Icon(Icons.Filled.Refresh, contentDescription = desc, modifier = size)
+        "bookmarks" -> Icon(Icons.Filled.Star, contentDescription = desc, modifier = size)
+        "history" -> Icon(Icons.Filled.DateRange, contentDescription = desc, modifier = size)
+        "reader" -> Icon(Icons.Filled.Edit, contentDescription = desc, modifier = size)
+        "translate" -> Icon(Icons.Filled.Send, contentDescription = desc, modifier = size)
+        "settings" -> Icon(Icons.Filled.Settings, contentDescription = desc, modifier = size)
+        "downloads" -> Icon(
+            painter = painterResource(R.drawable.ic_stat_download),
+            contentDescription = desc,
+            modifier = size
+        )
+        "adblock" -> Icon(
+            imageVector = ImageVector.vectorResource(R.drawable.ic_shield_24),
+            contentDescription = desc,
+            modifier = size
+        )
+        else -> Icon(Icons.Filled.MoreVert, contentDescription = desc, modifier = size)
     }
 }
 

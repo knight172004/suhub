@@ -1,6 +1,7 @@
 package com.suhub.app
 
 import android.content.Context
+import com.suhub.app.browser.BrowserLayout
 import com.suhub.app.browser.GuardMode
 import com.suhub.app.browser.SearchEngine
 import com.suhub.app.ui.ThemeMode
@@ -44,6 +45,17 @@ object Prefs {
     private const val KEY_TAB_BAR = "tab_bar_pos"
     private const val KEY_TRANSLATE_LANG = "translate_lang"
     private const val KEY_IMAGES_BLOCKED = "images_blocked_all"
+    private const val KEY_TOOLBAR = "browser_toolbar"
+    private const val KEY_TOOLBAR_POS = "browser_toolbar_pos"
+    private const val KEY_MENU_ORDER = "browser_menu_order"
+    private const val KEY_MENU_HIDDEN = "browser_menu_hidden"
+    private const val KEY_ADDRESS_POS = "browser_address_pos"
+    private const val KEY_SEARCH_BAR = "browser_search_bar"
+    private const val KEY_SEARCH_BAR_POS = "browser_search_bar_pos"
+    private const val KEY_SEARCH_SUGGEST = "browser_search_suggest"
+    private const val KEY_GESTURE_LEFT = "browser_gesture_left"
+    private const val KEY_GESTURE_RIGHT = "browser_gesture_right"
+    private const val KEY_GESTURE_LONG = "browser_gesture_long"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -252,6 +264,104 @@ object Prefs {
 
     fun setImagesBlockedAll(context: Context, value: Boolean) {
         store(context).edit().putBoolean(KEY_IMAGES_BLOCKED, value).apply()
+    }
+
+    private fun csv(raw: String?): List<String> =
+        raw?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+
+    /** Bottom browser toolbar buttons in order; all choices are always tracked so new ones appear once enabled. */
+    fun browserToolbarAll(context: Context): List<String> =
+        BrowserLayout.withDefaults(
+            csv(store(context).getString(KEY_TOOLBAR, null)),
+            BrowserLayout.toolbarChoices,
+            BrowserLayout.defaultToolbar
+        )
+
+    /** The buttons actually shown in the bottom toolbar, in order. */
+    fun browserToolbar(context: Context): List<String> {
+        val enabled = store(context).getString(KEY_TOOLBAR, null)?.let { csv(it) } ?: return BrowserLayout.defaultToolbar
+        return BrowserLayout.normalize(enabled, BrowserLayout.toolbarChoices)
+    }
+
+    fun setBrowserToolbar(context: Context, ids: List<String>) {
+        store(context).edit().putString(KEY_TOOLBAR, ids.joinToString(",")).apply()
+    }
+
+    /** Bottom toolbar: "bottom" or "off". */
+    fun browserToolbarPos(context: Context): String {
+        val raw = store(context).getString(KEY_TOOLBAR_POS, "bottom") ?: "bottom"
+        return if (raw == "off") "off" else "bottom"
+    }
+
+    fun setBrowserToolbarPos(context: Context, pos: String) {
+        store(context).edit().putString(KEY_TOOLBAR_POS, if (pos == "off") "off" else "bottom").apply()
+    }
+
+    fun browserMenuOrder(context: Context): List<String> =
+        BrowserLayout.withDefaults(csv(store(context).getString(KEY_MENU_ORDER, null)), BrowserLayout.menuChoices, BrowserLayout.menuChoices)
+
+    fun setBrowserMenuOrder(context: Context, ids: List<String>) {
+        store(context).edit().putString(KEY_MENU_ORDER, ids.joinToString(",")).apply()
+    }
+
+    fun browserMenuHidden(context: Context): Set<String> =
+        csv(store(context).getString(KEY_MENU_HIDDEN, null)).toSet()
+
+    fun setBrowserMenuHidden(context: Context, ids: Set<String>) {
+        store(context).edit().putString(KEY_MENU_HIDDEN, ids.joinToString(",")).apply()
+    }
+
+    /** "top" or "bottom". */
+    fun addressBarPos(context: Context): String {
+        val raw = store(context).getString(KEY_ADDRESS_POS, "top") ?: "top"
+        return if (raw == "bottom") "bottom" else "top"
+    }
+
+    fun setAddressBarPos(context: Context, pos: String) {
+        store(context).edit().putString(KEY_ADDRESS_POS, if (pos == "bottom") "bottom" else "top").apply()
+    }
+
+    fun searchBarVisible(context: Context): Boolean = store(context).getBoolean(KEY_SEARCH_BAR, true)
+
+    fun setSearchBarVisible(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_SEARCH_BAR, value).apply()
+    }
+
+    /** Start page search field: "top" or "bottom". */
+    fun searchBarPos(context: Context): String {
+        val raw = store(context).getString(KEY_SEARCH_BAR_POS, "top") ?: "top"
+        return if (raw == "bottom") "bottom" else "top"
+    }
+
+    fun setSearchBarPos(context: Context, pos: String) {
+        store(context).edit().putString(KEY_SEARCH_BAR_POS, if (pos == "bottom") "bottom" else "top").apply()
+    }
+
+    fun searchSuggestions(context: Context): Boolean = store(context).getBoolean(KEY_SEARCH_SUGGEST, false)
+
+    fun setSearchSuggestions(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_SEARCH_SUGGEST, value).apply()
+    }
+
+    fun gestureLeftEdge(context: Context): String =
+        BrowserLayout.gestureAction(store(context).getString(KEY_GESTURE_LEFT, null), BrowserLayout.defaultLeftEdge)
+
+    fun setGestureLeftEdge(context: Context, action: String) {
+        store(context).edit().putString(KEY_GESTURE_LEFT, BrowserLayout.gestureAction(action, BrowserLayout.defaultLeftEdge)).apply()
+    }
+
+    fun gestureRightEdge(context: Context): String =
+        BrowserLayout.gestureAction(store(context).getString(KEY_GESTURE_RIGHT, null), BrowserLayout.defaultRightEdge)
+
+    fun setGestureRightEdge(context: Context, action: String) {
+        store(context).edit().putString(KEY_GESTURE_RIGHT, BrowserLayout.gestureAction(action, BrowserLayout.defaultRightEdge)).apply()
+    }
+
+    fun gestureLongPress(context: Context): String =
+        BrowserLayout.gestureAction(store(context).getString(KEY_GESTURE_LONG, null), BrowserLayout.defaultLongPress)
+
+    fun setGestureLongPress(context: Context, action: String) {
+        store(context).edit().putString(KEY_GESTURE_LONG, BrowserLayout.gestureAction(action, BrowserLayout.defaultLongPress)).apply()
     }
 
     fun equalizerEnabled(context: Context): Boolean =
