@@ -21,7 +21,7 @@ object Queue {
         val app = context.applicationContext
         appContext = app
         val loaded = QueueStore.load(app)
-        _state.value = loaded.requeueRunning()
+        _state.value = loaded.requeueRunning().dedupeFailed()
         // An empty load after a crypto/DB failure must not overwrite the sealed rows with nothing.
         if (loaded.tasks.isNotEmpty() || loaded.paused) persist()
     }
@@ -37,12 +37,12 @@ object Queue {
     }
 
     fun add(task: Task) = set { state ->
-        if (state.tasks.size >= MAX) state else state.add(task)
+        val existing = state.tasks.firstOrNull { Duplicates.key(it) == Duplicates.key(task) }
+        if (existing == null && state.tasks.size >= MAX) state else state.add(task)
     }
 
     fun addAll(tasks: List<Task>) = if (tasks.isEmpty()) Unit else set { state ->
-        val room = (MAX - state.tasks.size).coerceAtLeast(0)
-        if (room == 0) state else state.copy(tasks = state.tasks + tasks.take(room))
+        state.addAll(tasks, MAX)
     }
 
     @Synchronized
@@ -81,5 +81,11 @@ object Queue {
     fun findDuplicate(url: String, mode: Mode, formatId: String?, direct: Boolean): Task? {
         val wanted = Duplicates.key(url, mode, formatId, direct)
         return _state.value.tasks.firstOrNull { Duplicates.isBlocked(it.status) && Duplicates.key(it) == wanted }
+    }
+
+    /** Any row with the same link and format, whatever its status; a failed row is reused on add. */
+    fun findAnyRow(url: String, mode: Mode, formatId: String?, direct: Boolean): Task? {
+        val wanted = Duplicates.key(url, mode, formatId, direct)
+        return _state.value.tasks.firstOrNull { Duplicates.key(it) == wanted }
     }
 }

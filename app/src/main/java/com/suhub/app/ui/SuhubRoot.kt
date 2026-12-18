@@ -3,6 +3,7 @@ package com.suhub.app.ui
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
@@ -42,6 +44,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -74,7 +78,7 @@ fun SuhubRoot() {
     androidx.compose.runtime.DisposableEffect(browserController) {
         onDispose { browserController.dispose() }
     }
-    var light by remember { mutableStateOf(Prefs.lightTheme(context)) }
+    var themeMode by remember { mutableStateOf(Prefs.themeMode(context)) }
     val locked by AppLock.locked.collectAsState()
     var tabIndex by rememberSaveable { mutableStateOf(0) }
     var play by remember { mutableStateOf<PlayRequest?>(null) }
@@ -101,7 +105,7 @@ fun SuhubRoot() {
         TabItem("Tools", Icons.Filled.Build)
     )
 
-    SuhubTheme(light = light) {
+    SuhubTheme(mode = themeMode) {
         NotificationAsk()
         if (locked) {
             AppLockScreen()
@@ -162,10 +166,10 @@ fun SuhubRoot() {
                             onPlayFile = playOne
                         )
                         else -> ToolsScreen(
-                            light = light,
-                            onLightChange = {
-                                light = it
-                                Prefs.setLightTheme(context, it)
+                            themeMode = themeMode,
+                            onThemeModeChange = {
+                                themeMode = it
+                                Prefs.setThemeMode(context, it)
                             },
                             onOpenBrowser = { url ->
                                 BrowserHandoff.request(url)
@@ -228,81 +232,125 @@ private fun MiniPlayerStrip(
     onToggle: () -> Unit,
     onStop: () -> Unit
 ) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(Tokens.Row.dp)
-                .clickable(onClick = onOpen)
-                .padding(start = Tokens.Space16.dp, end = Tokens.Space4.dp),
-            verticalAlignment = Alignment.CenterVertically
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = Tokens.Space16.dp, end = Tokens.Space16.dp, bottom = Tokens.Space8.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(Tokens.Radius20.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            tonalElevation = 2.dp,
+            shadowElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(onClick = onToggle) {
-                if (isPlaying) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Tokens.Row.dp)
+                    .clickable(onClick = onOpen)
+                    .padding(start = Tokens.Space16.dp, end = Tokens.Space4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onToggle) {
+                    if (isPlaying) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_pause_24),
+                            contentDescription = "Pause",
+                            modifier = Modifier.size(Tokens.Icon24.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Play",
+                            modifier = Modifier.size(Tokens.Icon24.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onStop) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_pause_24),
-                        contentDescription = "Pause",
-                        modifier = Modifier.size(Tokens.Icon24.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = "Play",
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Stop playback",
                         modifier = Modifier.size(Tokens.Icon24.dp)
                     )
                 }
-            }
-            IconButton(onClick = onStop) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Stop playback",
-                    modifier = Modifier.size(Tokens.Icon24.dp)
-                )
             }
         }
     }
 }
 
+/** A floating pill bar detached from the bottom edge, with the active tab highlighted. */
 @Composable
 private fun SuhubBottomBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surface) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(Tokens.NavBar.dp),
-            verticalAlignment = Alignment.CenterVertically
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = Tokens.Space16.dp, end = Tokens.Space16.dp, bottom = Tokens.Space12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(Tokens.Radius28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            shadowElevation = 10.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            tabs.forEachIndexed { index, tab ->
-                val active = index == selected
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .selectable(selected = active, onClick = { onSelect(index) }),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(Tokens.Icon24.dp)
-                    )
-                    Spacer(Modifier.height(Tokens.Space4.dp))
-                    Text(
-                        text = tab.label,
-                        fontSize = 11.sp,
-                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                    )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Tokens.NavBar.dp)
+                    .padding(horizontal = Tokens.Space8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { index, tab ->
+                    val active = index == selected
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(vertical = Tokens.Space8.dp)
+                            .clip(RoundedCornerShape(Tokens.Radius20.dp))
+                            .background(
+                                if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                            )
+                            .selectable(selected = active, onClick = { onSelect(index) }),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = if (active) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(Tokens.Icon24.dp)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = tab.label,
+                                fontSize = 11.sp,
+                                color = if (active) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }

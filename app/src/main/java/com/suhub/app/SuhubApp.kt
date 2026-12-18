@@ -8,6 +8,7 @@ class SuhubApp : Application() {
     override fun onCreate() {
         super.onCreate()
         installCrashLog()
+        AppInfo.init(this)
         Queue.init(this)
         Engine.prepare(this)
         ScheduleWork.arm(this)

@@ -14,8 +14,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.suhub.app.browser.BrowserUrl
+import com.suhub.app.browser.CookieExport
 import com.suhub.app.browser.HeaderScope
 import com.suhub.app.browser.MediaAuth
+import com.suhub.app.browser.MediaClassifier
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
@@ -194,8 +197,7 @@ class DownloadService : Service() {
     }
 
     private fun refreshTask(original: Task): Task {
-        if (original.referer.isBlank()) return original
-        val fresh = try {
+        val session = try {
             com.suhub.app.browser.MediaDetector.refreshSessionFor(
                 original.url,
                 original.referer,
@@ -205,16 +207,29 @@ class DownloadService : Service() {
                 original.userAgent
             )
         } catch (_: Throwable) {
-            return original
+            null
         }
-        val updated = original.copy(
-            url = fresh.url,
-            cookie = fresh.cookie,
-            cookieHost = fresh.cookieHost,
-            authHeaders = fresh.authHeaders,
-            referer = fresh.referer.ifBlank { original.referer },
-            userAgent = fresh.userAgent.ifBlank { original.userAgent }
+        var updated = if (session == null) original else original.copy(
+            url = session.url,
+            cookie = session.cookie,
+            cookieHost = session.cookieHost,
+            authHeaders = session.authHeaders,
+            referer = session.referer.ifBlank { original.referer },
+            userAgent = session.userAgent.ifBlank { original.userAgent }
         )
+        // Always read the live CookieManager: a CDN host may hold cookies the task never captured.
+        val live = try {
+            com.suhub.app.browser.MediaDetector.liveCookies(updated.url, updated.referer)
+        } catch (_: Throwable) {
+            "" to ""
+        }
+        if (live.first.isNotBlank()) {
+            updated = updated.copy(cookie = live.first, cookieHost = live.second)
+        } else if (updated.cookie.isNotBlank() &&
+            HeaderScope.cookieFor(updated.cookieHost, updated.url, updated.cookie).isBlank()
+        ) {
+            updated = updated.copy(cookie = "", cookieHost = "")
+        }
         if (updated != original) {
             Queue.update(original.id) {
                 it.copy(
@@ -230,9 +245,111 @@ class DownloadService : Service() {
         return updated
     }
 
+    private class EngineAttempt(val url: String, val page: Boolean)
+
+    /** The source page first through the site's own extractor, then the media link itself. */
+    private fun engineAttempts(task: Task): List<EngineAttempt> {
+        val attempts = ArrayList<EngineAttempt>()
+        val page = task.referer.trim()
+        if (page.isNotEmpty() && BrowserUrl.isHttp(page) && page != task.url &&
+            !MediaClassifier.isDirectFile(page, null)
+        ) {
+            attempts.add(EngineAttempt(page, true))
+        }
+        attempts.add(EngineAttempt(task.url, false))
+        return attempts
+    }
+
+    private suspend fun runYtdlp(
+        task: Task,
+        attempt: EngineAttempt,
+        tempDir: File,
+        cookieFile: String,
+        callback: (Float, Long, String) -> Unit
+    ): Boolean {
+        val request = YoutubeDLRequest(attempt.url)
+        request.addOption("--no-mtime")
+        request.addOption("--no-playlist")
+        request.addOption("--retries", "3")
+        request.addOption("--fragment-retries", "3")
+        request.addOption("--socket-timeout", "30")
+        val fragments = Prefs.fragments(this)
+        if (fragments > 1) request.addOption("--concurrent-fragments", fragments.toString())
+        SpeedLimit.ytdlpArg(Prefs.speedLimitKbps(this))?.let { request.addOption("--limit-rate", it) }
+        val args = if (attempt.page) {
+            DownloadHeaders.pageArgs(task, attempt.url, cookieFile)
+        } else {
+            DownloadHeaders.ytdlpArgsFor(task, attempt.url)
+        }
+        for ((option, value) in args) {
+            request.addOption(option, value)
+        }
+
+        val templateQuality = task.quality.ifBlank {
+            if (task.mode == Mode.AUDIO) "audio" else "video"
+        }
+        val templateIndex = if (task.playlistIndex > 0) task.playlistIndex else 1
+        val outputPattern = if (task.fileName.isNotBlank()) {
+            Files.safeName(task.fileName)
+        } else {
+            Templates.toYtdlp(
+                Prefs.filenameTemplate(this),
+                quality = templateQuality,
+                date = Templates.today(),
+                index = templateIndex
+            )
+        }
+        request.addOption("-o", File(tempDir, outputPattern).absolutePath)
+
+        var sidecarSubs = false
+        val customFormat = if (attempt.page) null else task.formatId?.takeIf { it.isNotBlank() }
+        when (task.mode) {
+            Mode.AUDIO -> {
+                val container = task.audioContainer.trim().lowercase()
+                val audioContainer = if (container in AUDIO_CONTAINERS) container else "mp3"
+                request.addOption("-f", customFormat ?: "ba/b")
+                request.addOption("-x")
+                request.addOption("--audio-format", audioContainer)
+                if (audioContainer != "flac") request.addOption("--audio-quality", "0")
+                request.addOption("--embed-thumbnail")
+                request.addOption("--add-metadata")
+            }
+            Mode.VIDEO -> {
+                request.addOption("-f", customFormat ?: "bv*+ba/b")
+                request.addOption("--merge-output-format", "mp4")
+                val subLangs = Prefs.subtitleLangs(this)
+                if (subLangs.isNotEmpty()) {
+                    val embed = Prefs.subtitleEmbed(this)
+                    if (embed && !Engine.isFfmpegReady) {
+                        // Embedding needs ffmpeg: skip subtitles cleanly instead of failing the download.
+                    } else {
+                        request.addOption("--write-subs")
+                        val auto = subLangs.contains("auto")
+                        val explicit = subLangs.filter { it != "auto" }.sorted()
+                        if (auto) request.addOption("--write-auto-subs")
+                        request.addOption(
+                            "--sub-langs",
+                            if (explicit.isEmpty()) "all,-live_chat" else explicit.joinToString(",")
+                        )
+                        request.addOption("--sub-format", "srt/vtt/best")
+                        if (embed) {
+                            request.addOption("--embed-subs")
+                        } else {
+                            sidecarSubs = true
+                        }
+                    }
+                }
+            }
+        }
+        YoutubeDL.getInstance().execute(request, task.id, callback)
+        return sidecarSubs
+    }
+
     private suspend fun downloadOne(incoming: Task) {
         val task = refreshTask(incoming)
         val tempDir = File(Files.tempRoot(this), task.id)
+        val jarName = "task-" + task.id + ".cookies.txt"
+        var cookieFile = ""
         try {
             tempDir.deleteRecursively()
             tempDir.mkdirs()
@@ -270,81 +387,10 @@ class DownloadService : Service() {
                 return
             }
 
-            val request = YoutubeDLRequest(task.url)
-            request.addOption("--no-mtime")
-            request.addOption("--no-playlist")
-            request.addOption("--retries", "3")
-            request.addOption("--fragment-retries", "3")
-            request.addOption("--socket-timeout", "30")
-            val fragments = Prefs.fragments(this)
-            if (fragments > 1) request.addOption("--concurrent-fragments", fragments.toString())
-            SpeedLimit.ytdlpArg(Prefs.speedLimitKbps(this))?.let { request.addOption("--limit-rate", it) }
-            for ((option, value) in DownloadHeaders.ytdlpArgs(task)) {
-                request.addOption(option, value)
-            }
-
-            val templateQuality = task.quality.ifBlank {
-                if (task.mode == Mode.AUDIO) "audio" else "video"
-            }
-            val templateIndex = if (task.playlistIndex > 0) task.playlistIndex else 1
-            val outputPattern = if (task.fileName.isNotBlank()) {
-                Files.safeName(task.fileName)
-            } else {
-                Templates.toYtdlp(
-                    Prefs.filenameTemplate(this),
-                    quality = templateQuality,
-                    date = Templates.today(),
-                    index = templateIndex
-                )
-            }
-            request.addOption("-o", File(tempDir, outputPattern).absolutePath)
-
-            var sidecarSubs = false
-            when (task.mode) {
-                Mode.AUDIO -> {
-                    val container = task.audioContainer.trim().lowercase()
-                    val audioContainer = if (container in AUDIO_CONTAINERS) container else "mp3"
-                    if (!task.formatId.isNullOrBlank()) {
-                        request.addOption("-f", task.formatId)
-                    } else {
-                        request.addOption("-f", "ba/b")
-                    }
-                    request.addOption("-x")
-                    request.addOption("--audio-format", audioContainer)
-                    if (audioContainer != "flac") request.addOption("--audio-quality", "0")
-                    request.addOption("--embed-thumbnail")
-                    request.addOption("--add-metadata")
-                }
-                Mode.VIDEO -> {
-                    if (!task.formatId.isNullOrBlank()) {
-                        request.addOption("-f", task.formatId)
-                    } else {
-                        request.addOption("-f", "bv*+ba/b")
-                    }
-                    request.addOption("--merge-output-format", "mp4")
-                    val subLangs = Prefs.subtitleLangs(this)
-                    if (subLangs.isNotEmpty()) {
-                        val embed = Prefs.subtitleEmbed(this)
-                        if (embed && !Engine.isFfmpegReady) {
-                            // Embedding needs ffmpeg: skip subtitles cleanly instead of failing the download.
-                        } else {
-                            request.addOption("--write-subs")
-                            val auto = subLangs.contains("auto")
-                            val explicit = subLangs.filter { it != "auto" }.sorted()
-                            if (auto) request.addOption("--write-auto-subs")
-                            request.addOption(
-                                "--sub-langs",
-                                if (explicit.isEmpty()) "all,-live_chat" else explicit.joinToString(",")
-                            )
-                            request.addOption("--sub-format", "srt/vtt/best")
-                            if (embed) {
-                                request.addOption("--embed-subs")
-                            } else {
-                                sidecarSubs = true
-                            }
-                        }
-                    }
-                }
+            cookieFile = try {
+                CookieExport.writeJar(applicationContext, jarName, task.url, task.referer)
+            } catch (_: Throwable) {
+                ""
             }
 
             val callback: (Float, Long, String) -> Unit = { progress, eta, line ->
@@ -374,7 +420,26 @@ class DownloadService : Service() {
                 }
             }
 
-            YoutubeDL.getInstance().execute(request, task.id, callback)
+            var sidecarSubs = false
+            var lastFailure: Throwable? = null
+            var finished = false
+            for (attempt in engineAttempts(task)) {
+                if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
+                try {
+                    sidecarSubs = runYtdlp(task, attempt, tempDir, cookieFile, callback)
+                    finished = true
+                    break
+                } catch (canceled: YoutubeDL.CanceledException) {
+                    throw canceled
+                } catch (t: Throwable) {
+                    lastFailure = t
+                    try {
+                        tempDir.listFiles()?.forEach { it.deleteRecursively() }
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            if (!finished) throw lastFailure ?: IOException("Download failed")
 
             val output = pickOutput(tempDir) ?: throw IOException("No output file was produced")
             val expected = Checksum.decode(task.sourceHash)
@@ -435,7 +500,7 @@ class DownloadService : Service() {
                     }
                     return
                 }
-                val message = DownloadErrors.message(t.message)
+                val message = DownloadErrors.message(t.message, hadReferer = task.referer.isNotBlank())
                 Queue.update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
                 }
@@ -443,6 +508,10 @@ class DownloadService : Service() {
         } finally {
             try {
                 tempDir.deleteRecursively()
+            } catch (_: Throwable) {
+            }
+            try {
+                CookieExport.clearJar(applicationContext, jarName)
             } catch (_: Throwable) {
             }
             if (tempDir.parentFile?.exists() == true && tempDir.parentFile?.list()?.isEmpty() == true) {

@@ -118,6 +118,9 @@ object MediaDetector {
         return if (merged.isBlank()) "" to "" else merged to host
     }
 
+    /** Live cookie header for a download target and its source page, read from CookieManager now. */
+    fun liveCookies(url: String, pageUrl: String): Pair<String, String> = cookieJarFor(url, pageUrl)
+
     private fun enqueue(key: String, block: () -> Unit) {
         if (!fetched.add(key)) return
         try {

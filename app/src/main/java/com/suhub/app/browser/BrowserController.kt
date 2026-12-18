@@ -1068,6 +1068,13 @@ class BrowserController(private val context: Context) : BrowserHost {
         showNotice("User agent updated")
     }
 
+    fun setMediaAutoDetect(value: Boolean) {
+        Prefs.setBrowserDetect(app, value)
+        dataVersion += 1
+        showNotice(if (value) "Media auto-detect on" else "Media auto-detect off")
+        activeTab()?.let { tab -> if (tab.url != null) reload(tab) }
+    }
+
     fun setDesktopMode(value: Boolean) {
         Prefs.setDesktopMode(app, value)
         applyAllViews()

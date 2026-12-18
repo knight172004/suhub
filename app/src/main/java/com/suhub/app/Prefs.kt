@@ -3,12 +3,14 @@ package com.suhub.app
 import android.content.Context
 import com.suhub.app.browser.GuardMode
 import com.suhub.app.browser.SearchEngine
+import com.suhub.app.ui.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 object Prefs {
     private const val NAME = "suhub"
     private const val KEY_LIGHT = "light_theme"
+    private const val KEY_THEME = "theme_mode"
     private const val KEY_SEARCH = "search_engine"
     private const val KEY_SHIELD_OFF = "shield_disabled_hosts"
     private const val KEY_SPEED_LIMIT = "speed_limit_kbps"
@@ -45,7 +47,22 @@ object Prefs {
     fun lightTheme(context: Context): Boolean = store(context).getBoolean(KEY_LIGHT, false)
 
     fun setLightTheme(context: Context, light: Boolean) {
-        store(context).edit().putBoolean(KEY_LIGHT, light).apply()
+        setThemeMode(context, if (light) ThemeMode.LIGHT else ThemeMode.DARK)
+    }
+
+    /** One of dark, black, light or wallpaper; old installs follow the old light switch. */
+    fun themeMode(context: Context): String {
+        val stored = store(context).getString(KEY_THEME, null)
+        if (stored != null && stored in ThemeMode.all) return stored
+        return if (lightTheme(context)) ThemeMode.LIGHT else ThemeMode.DARK
+    }
+
+    fun setThemeMode(context: Context, mode: String) {
+        val clean = if (mode in ThemeMode.all) mode else ThemeMode.DARK
+        store(context).edit()
+            .putString(KEY_THEME, clean)
+            .putBoolean(KEY_LIGHT, clean == ThemeMode.LIGHT)
+            .apply()
     }
 
     fun searchEngine(context: Context): SearchEngine =
@@ -282,6 +299,7 @@ object Prefs {
         val app = context.applicationContext
         store(app).edit()
             .putBoolean(KEY_LIGHT, settings.lightTheme)
+            .putString(KEY_THEME, if (settings.lightTheme) ThemeMode.LIGHT else ThemeMode.DARK)
             .putString(KEY_SEARCH, SearchEngine.fromName(settings.searchEngine).name)
             .putStringSet(KEY_SHIELD_OFF, settings.shieldDisabled.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet())
             .putInt(KEY_SPEED_LIMIT, settings.speedLimitKbps.coerceAtLeast(0))

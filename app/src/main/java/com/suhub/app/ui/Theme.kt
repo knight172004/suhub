@@ -1,43 +1,77 @@
 package com.suhub.app.ui
 
+import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.suhub.app.Tokens
 
-object SuhubColors {
-    val BgDark = Color(0xFF07060A)
-    val SurfaceDark = Color(0xFF111017)
-    val SurfaceHighDark = Color(0xFF1C1A26)
-    val Accent = Color(0xFFB69CFF)
-    val OnAccent = Color(0xFF1A1030)
-    val TextDark = Color(0xFFF2F0F7)
-    val TextDimDark = Color(0xFFA9A4BB)
-    val OutlineDark = Color(0xFF2E2A3C)
+/** The theme choices: dark, true black for AMOLED, light and wallpaper colour (system dynamic colour). */
+object ThemeMode {
+    const val DARK = "dark"
+    const val BLACK = "black"
+    const val LIGHT = "light"
+    const val WALLPAPER = "wallpaper"
+    val all = listOf(DARK, BLACK, LIGHT, WALLPAPER)
 
-    val BgLight = Color(0xFFFAF8FF)
+    fun label(mode: String): String = when (mode) {
+        BLACK -> "True black"
+        LIGHT -> "Light"
+        WALLPAPER -> "Wallpaper colour"
+        else -> "Dark"
+    }
+}
+
+object SuhubColors {
+    // Dark: deep blue-black surfaces with a vivid teal accent.
+    val BgDark = Color(0xFF05090B)
+    val SurfaceDark = Color(0xFF0C1316)
+    val SurfaceHighDark = Color(0xFF152126)
+    val Accent = Color(0xFF2BE0DC)
+    val AccentDeep = Color(0xFF14A8A6)
+    val OnAccent = Color(0xFF00201F)
+    val TextDark = Color(0xFFEAF6F6)
+    val TextDimDark = Color(0xFF93AFB1)
+    val OutlineDark = Color(0xFF22363A)
+
+    // True black for AMOLED screens.
+    val BgBlack = Color(0xFF000000)
+    val SurfaceBlack = Color(0xFF080C0D)
+    val SurfaceHighBlack = Color(0xFF12191B)
+    val OutlineBlack = Color(0xFF1D2A2C)
+
+    val BgLight = Color(0xFFF3FAFA)
     val SurfaceLight = Color(0xFFFFFFFF)
-    val SurfaceHighLight = Color(0xFFF0ECFA)
-    val AccentLight = Color(0xFF6C4FD8)
+    val SurfaceHighLight = Color(0xFFE3F1F1)
+    val AccentLight = Color(0xFF0B8F8C)
     val OnAccentLight = Color(0xFFFFFFFF)
-    val TextLight = Color(0xFF1A1822)
-    val TextDimLight = Color(0xFF5F5A70)
-    val OutlineLight = Color(0xFFD8D3E8)
+    val TextLight = Color(0xFF0B1819)
+    val TextDimLight = Color(0xFF4C6466)
+    val OutlineLight = Color(0xFFC7DBDB)
 }
 
 private val DarkScheme = darkColorScheme(
     primary = SuhubColors.Accent,
     onPrimary = SuhubColors.OnAccent,
-    primaryContainer = Color(0xFF2A2142),
-    onPrimaryContainer = SuhubColors.Accent,
+    primaryContainer = Color(0xFF0E3B3B),
+    onPrimaryContainer = Color(0xFF9BF2EE),
     secondary = SuhubColors.Accent,
     onSecondary = SuhubColors.OnAccent,
+    secondaryContainer = Color(0xFF123A3D),
+    onSecondaryContainer = Color(0xFFB6F5F2),
+    tertiary = SuhubColors.AccentDeep,
+    onTertiary = SuhubColors.OnAccent,
     background = SuhubColors.BgDark,
     onBackground = SuhubColors.TextDark,
     surface = SuhubColors.SurfaceDark,
@@ -49,13 +83,39 @@ private val DarkScheme = darkColorScheme(
     onError = Color(0xFF2A0A0A)
 )
 
+private val BlackScheme = darkColorScheme(
+    primary = SuhubColors.Accent,
+    onPrimary = SuhubColors.OnAccent,
+    primaryContainer = Color(0xFF0E3333),
+    onPrimaryContainer = Color(0xFF9BF2EE),
+    secondary = SuhubColors.Accent,
+    onSecondary = SuhubColors.OnAccent,
+    secondaryContainer = Color(0xFF103234),
+    onSecondaryContainer = Color(0xFFB6F5F2),
+    tertiary = SuhubColors.AccentDeep,
+    onTertiary = SuhubColors.OnAccent,
+    background = SuhubColors.BgBlack,
+    onBackground = SuhubColors.TextDark,
+    surface = SuhubColors.SurfaceBlack,
+    onSurface = SuhubColors.TextDark,
+    surfaceVariant = SuhubColors.SurfaceHighBlack,
+    onSurfaceVariant = SuhubColors.TextDimDark,
+    outline = SuhubColors.OutlineBlack,
+    error = Color(0xFFFF7A7A),
+    onError = Color(0xFF2A0A0A)
+)
+
 private val LightScheme = lightColorScheme(
     primary = SuhubColors.AccentLight,
     onPrimary = SuhubColors.OnAccentLight,
-    primaryContainer = Color(0xFFE6DEFF),
-    onPrimaryContainer = Color(0xFF241263),
+    primaryContainer = Color(0xFFC6F2EF),
+    onPrimaryContainer = Color(0xFF00302E),
     secondary = SuhubColors.AccentLight,
     onSecondary = SuhubColors.OnAccentLight,
+    secondaryContainer = Color(0xFFD3EFEE),
+    onSecondaryContainer = Color(0xFF003735),
+    tertiary = SuhubColors.AccentLight,
+    onTertiary = SuhubColors.OnAccentLight,
     background = SuhubColors.BgLight,
     onBackground = SuhubColors.TextLight,
     surface = SuhubColors.SurfaceLight,
@@ -73,11 +133,28 @@ private val SuhubShapes = Shapes(
     large = RoundedCornerShape(Tokens.Radius28.dp)
 )
 
-/** Dark is the app's identity; the light palette is a setting. */
+private fun isNight(context: Context): Boolean =
+    (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+
+/** Dark is the app's identity; light, true black and wallpaper colour are settings. */
 @Composable
-fun SuhubTheme(light: Boolean = false, content: @Composable () -> Unit) {
+fun SuhubTheme(mode: String = ThemeMode.DARK, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val scheme = when (mode) {
+        ThemeMode.LIGHT -> LightScheme
+        ThemeMode.BLACK -> BlackScheme
+        ThemeMode.WALLPAPER -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (isNight(context)) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                DarkScheme
+            }
+        }
+        else -> DarkScheme
+    }
     MaterialTheme(
-        colorScheme = if (light) LightScheme else DarkScheme,
+        colorScheme = scheme,
         shapes = SuhubShapes,
         typography = Typography(),
         content = content

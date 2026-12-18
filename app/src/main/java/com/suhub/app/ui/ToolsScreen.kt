@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.suhub.app.Tokens
 
 @Composable
-fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit, onOpenBrowser: (String) -> Unit = {}) {
+fun ToolsScreen(themeMode: String, onThemeModeChange: (String) -> Unit, onOpenBrowser: (String) -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -44,7 +44,7 @@ fun ToolsScreen(light: Boolean, onLightChange: (Boolean) -> Unit, onOpenBrowser:
         FilenameCard()
         HistoryCard()
         PrivacyCard()
-        SettingsCard(light, onLightChange)
+        SettingsCard(themeMode, onThemeModeChange)
         ErrorLogCard()
         AboutCard()
         Spacer(Modifier.height(Tokens.Space8.dp))

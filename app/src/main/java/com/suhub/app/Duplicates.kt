@@ -15,6 +15,12 @@ object Duplicates {
         return existing.firstOrNull { isBlocked(it.status) && key(it) == wanted }
     }
 
+    /** Any row with the same link and format, failed and cancelled rows included. */
+    fun findAny(existing: List<Task>, candidate: Task): Task? {
+        val wanted = key(candidate)
+        return existing.firstOrNull { key(it) == wanted }
+    }
+
     /** Drops candidates whose link and format are already in [existing] or earlier in the same batch. */
     fun filterNew(existing: List<Task>, incoming: List<Task>): List<Task> {
         val kept = ArrayList<Task>()

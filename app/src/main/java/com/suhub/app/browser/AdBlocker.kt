@@ -1,6 +1,7 @@
 package com.suhub.app.browser
 
 import android.content.Context
+import com.suhub.app.AppInfo
 import com.suhub.app.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
@@ -637,7 +638,7 @@ object AdBlocker {
             conn.connectTimeout = 15000
             conn.readTimeout = 30000
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "Suhub/2.8.0")
+            conn.setRequestProperty("User-Agent", AppInfo.userAgent())
             conn.setRequestProperty("Accept-Encoding", "gzip")
             conn.setRequestProperty("Accept", "text/plain,*/*")
             if (!lastModified.isNullOrBlank()) conn.setRequestProperty("If-Modified-Since", lastModified)

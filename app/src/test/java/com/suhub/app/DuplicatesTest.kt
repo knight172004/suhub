@@ -31,6 +31,15 @@ class DuplicatesTest {
     }
 
     @Test
+    fun findAnySeesFailedAndCancelledRowsToo() {
+        val failed = listOf(task("a", status = TaskStatus.FAILED))
+        assertNotNull(Duplicates.findAny(failed, task("b")))
+        val cancelled = listOf(task("a", status = TaskStatus.CANCELLED))
+        assertNotNull(Duplicates.findAny(cancelled, task("b")))
+        assertNull(Duplicates.findAny(listOf(task("a", formatId = "137")), task("b", formatId = "22")))
+    }
+
+    @Test
     fun modeAndDirectFlagArePartOfTheKey() {
         val existing = listOf(task("a", mode = Mode.AUDIO))
         assertNull(Duplicates.find(existing, task("b", mode = Mode.VIDEO)))

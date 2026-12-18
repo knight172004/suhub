@@ -130,6 +130,80 @@ class QueueStateTest {
     }
 
     @Test
+    fun addingSameFailedLinkReusesTheSameRow() {
+        val first = Task(
+            id = "a",
+            url = "https://x/m.m3u8",
+            mode = Mode.VIDEO,
+            formatId = "hls",
+            status = TaskStatus.FAILED,
+            error = "Access denied",
+            title = "Old"
+        )
+        val state = QueueState().add(first)
+        val again = state.add(
+            Task(
+                id = "b",
+                url = "https://x/m.m3u8",
+                mode = Mode.VIDEO,
+                formatId = "hls",
+                title = "New",
+                referer = "https://page"
+            )
+        )
+        assertEquals(1, again.tasks.size)
+        assertEquals("a", again.tasks[0].id)
+        assertEquals(TaskStatus.QUEUED, again.tasks[0].status)
+        assertNull(again.tasks[0].error)
+        assertEquals("New", again.tasks[0].title)
+        assertEquals("https://page", again.tasks[0].referer)
+    }
+
+    @Test
+    fun addingSameWaitingOrDoneLinkDoesNotAddASecondRow() {
+        val queued = QueueState().add(Task(id = "a", url = "https://x/v", mode = Mode.VIDEO))
+        assertEquals(1, queued.add(Task(id = "b", url = "https://x/v", mode = Mode.VIDEO)).tasks.size)
+        val done = queued.update("a") { it.copy(status = TaskStatus.DONE) }
+        assertEquals(1, done.add(Task(id = "c", url = "https://x/v", mode = Mode.VIDEO)).tasks.size)
+    }
+
+    @Test
+    fun differentFormatOrModeIsADifferentRow() {
+        val state = QueueState().add(Task(id = "a", url = "https://x/v", mode = Mode.VIDEO, formatId = "22"))
+        assertEquals(2, state.add(Task(id = "b", url = "https://x/v", mode = Mode.VIDEO, formatId = "137")).tasks.size)
+        assertEquals(2, state.add(Task(id = "c", url = "https://x/v", mode = Mode.AUDIO, formatId = "22")).tasks.size)
+    }
+
+    @Test
+    fun dedupeFailedKeepsOnlyTheNewestFailedRowPerLinkAndFormat() {
+        val state = QueueState(
+            tasks = listOf(
+                Task(id = "a", url = "https://x/v", mode = Mode.VIDEO, status = TaskStatus.FAILED, error = "old"),
+                Task(id = "b", url = "https://x/other", mode = Mode.VIDEO, status = TaskStatus.DONE),
+                Task(id = "c", url = "https://x/v", mode = Mode.VIDEO, status = TaskStatus.FAILED, error = "new"),
+                Task(id = "d", url = "https://x/v", mode = Mode.VIDEO, status = TaskStatus.QUEUED)
+            )
+        )
+        val clean = state.dedupeFailed()
+        assertEquals(listOf("b", "c", "d"), clean.tasks.map { it.id })
+    }
+
+    @Test
+    fun addAllRevivesFailedRowAndRespectsMax() {
+        val failed = Task(id = "a", url = "https://x/v", mode = Mode.VIDEO, status = TaskStatus.FAILED)
+        val state = QueueState(tasks = listOf(failed))
+        val added = state.addAll(listOf(Task(id = "b", url = "https://x/v", mode = Mode.VIDEO)), 500)
+        assertEquals(1, added.tasks.size)
+        assertEquals("a", added.tasks[0].id)
+        assertEquals(TaskStatus.QUEUED, added.tasks[0].status)
+        val full = QueueState(
+            tasks = (1..3).map { Task(id = "t$it", url = "https://x/$it", mode = Mode.VIDEO) }
+        )
+        val limited = full.addAll(listOf(Task(id = "t4", url = "https://x/4", mode = Mode.VIDEO)), 3)
+        assertEquals(3, limited.tasks.size)
+    }
+
+    @Test
     fun moveJumpsOverFinishedRowsBetweenQueuedTasks() {
         val state = QueueState()
             .add(task("a"))

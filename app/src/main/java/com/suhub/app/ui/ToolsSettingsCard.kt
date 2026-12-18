@@ -34,8 +34,9 @@ import com.suhub.app.Templates
 import com.suhub.app.Tokens
 
 @Composable
-fun SettingsCard(light: Boolean, onLightChange: (Boolean) -> Unit) {
+fun SettingsCard(themeMode: String, onThemeModeChange: (String) -> Unit) {
     val context = LocalContext.current
+    var themeMenu by remember { mutableStateOf(false) }
     var embed by remember { mutableStateOf(Prefs.subtitleEmbed(context)) }
     var reduceMotion by remember { mutableStateOf(Prefs.reduceMotion(context)) }
     var subLangs by remember { mutableStateOf(Prefs.subtitleLangs(context)) }
@@ -43,12 +44,33 @@ fun SettingsCard(light: Boolean, onLightChange: (Boolean) -> Unit) {
     val offered by SubtitleChoices.languages.collectAsState()
 
     SectionCard("Settings") {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().height(Tokens.Row.dp)
-        ) {
-            Text("Light theme", modifier = Modifier.weight(1f))
-            Switch(checked = light, onCheckedChange = onLightChange)
+        Box {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Tokens.Row.dp)
+                    .clickable { themeMenu = true }
+            ) {
+                Text("Theme", modifier = Modifier.weight(1f))
+                Text(
+                    text = ThemeMode.label(themeMode),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            DropdownMenu(expanded = themeMenu, onDismissRequest = { themeMenu = false }) {
+                ThemeMode.all.forEach { mode ->
+                    DropdownMenuItem(
+                        text = { Text(ThemeMode.label(mode)) },
+                        onClick = {
+                            themeMenu = false
+                            onThemeModeChange(mode)
+                        }
+                    )
+                }
+            }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,

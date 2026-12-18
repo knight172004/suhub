@@ -48,7 +48,7 @@ object DirectDownloader {
             val probe = open(task, connections, task.id, if (count > 1) "bytes=0-" else null)
             conn = probe
             val code = probe.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code")
+            if (code !in 200..299) throw IOException(httpError(probe))
             val sourceHash = Checksum.fromHeaders(
                 probe.getHeaderField("Content-MD5"),
                 probe.getHeaderField("Repr-Digest"),
@@ -80,7 +80,7 @@ object DirectDownloader {
                     val single = open(task, connections, task.id, null)
                     conn = single
                     val singleCode = single.responseCode
-                    if (singleCode !in 200..299) throw IOException("HTTP $singleCode")
+                    if (singleCode !in 200..299) throw IOException(httpError(single))
                     val checked = streamSingle(
                         context, task, single, outFile, single.contentLengthLong, sourceHash, notify
                     )
@@ -131,7 +131,11 @@ object DirectDownloader {
                     }
                     return
                 }
-                val message = DownloadErrors.message(t.message, timedOut = t is SocketTimeoutException)
+                val message = DownloadErrors.message(
+                    t.message,
+                    timedOut = t is SocketTimeoutException,
+                    hadReferer = task.referer.isNotBlank()
+                )
                 Queue.update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
                 }
@@ -368,4 +372,19 @@ object DirectDownloader {
     }
 
     private fun partFile(tempDir: File, index: Int): File = File(tempDir, "direct.part.$index")
+
+    private fun httpError(conn: HttpURLConnection): String {
+        val code = conn.responseCode
+        val reason = conn.responseMessage.orEmpty().trim()
+        val raw = conn.errorStream?.let { stream ->
+            try {
+                stream.use { it.readBytes().toString(Charsets.UTF_8) }
+            } catch (_: Throwable) {
+                ""
+            }
+        }.orEmpty()
+        val serverLine = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        val head = if (reason.isBlank()) "HTTP $code" else "HTTP $code $reason"
+        return if (serverLine.isBlank()) head else head + ": " + serverLine.take(100)
+    }
 }

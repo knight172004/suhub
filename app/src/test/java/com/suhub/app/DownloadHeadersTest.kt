@@ -60,6 +60,33 @@ class DownloadHeadersTest {
     }
 
     @Test
+    fun pageArgsUseCookieJarRefererUserAgentAndScopedAuth() {
+        val auth = MediaAuth.capture(
+            mapOf("X-Auth-Token" to "abc"),
+            "https://www.site.test/watch/1"
+        )
+        val task = Task(
+            id = "t4",
+            url = "https://cdn.other.test/v/index.m3u8",
+            mode = Mode.VIDEO,
+            referer = "https://www.site.test/watch/1",
+            userAgent = "SuhubAgent/1",
+            cookie = "sid=abc",
+            cookieHost = "www.site.test",
+            authHeaders = auth
+        )
+        val jar = "/data/user/0/com.suhub.app/files/cookies/task-t4.cookies.txt"
+        val args = DownloadHeaders.pageArgs(task, "https://www.site.test/watch/1", jar)
+        assertTrue(args.contains("--user-agent" to "SuhubAgent/1"))
+        assertTrue(args.contains("--referer" to "https://www.site.test/watch/1"))
+        assertTrue(args.contains("--cookies" to jar))
+        assertTrue(args.contains("--add-header" to "X-Auth-Token: abc"))
+        assertFalse(args.any { it.second.startsWith("Cookie:") })
+        val noJar = DownloadHeaders.pageArgs(task, "https://www.site.test/watch/1", "")
+        assertFalse(noJar.any { it.first == "--cookies" })
+    }
+
+    @Test
     fun hostMatchesParentDomainCookieToMediaSubdomain() {
         val task = Task(
             id = "t3",
