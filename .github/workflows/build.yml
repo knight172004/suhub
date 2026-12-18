@@ -26,7 +26,9 @@ jobs:
       - name: Apply source patch
         run: |
           if [ -f tools/patch.b64 ]; then
-            base64 -d tools/patch.b64 | gunzip > "$RUNNER_TEMP/patch.py"
+            NAME=$(tr -d '[:space:]' < tools/patch.b64)
+            echo "patch asset: $NAME"
+            curl -fsSL "https://github.com/knight172004/suhub/releases/download/v3.1.0-src-tmp/$NAME" -o "$RUNNER_TEMP/patch.py"
             python3 "$RUNNER_TEMP/patch.py"
           else
             echo "no patch"
