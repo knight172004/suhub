@@ -2,6 +2,7 @@ package com.suhub.app.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -116,6 +117,8 @@ fun HomeScreen(
     var playlist by remember { mutableStateOf<com.suhub.app.PlaylistInfo?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var formatError by remember { mutableStateOf<String?>(null) }
+    var formatsLoading by remember { mutableStateOf(false) }
     var justQueued by remember { mutableStateOf(false) }
     var queuedCount by remember { mutableStateOf(0) }
     var duplicateNote by remember { mutableStateOf<String?>(null) }
@@ -133,15 +136,17 @@ fun HomeScreen(
     val ffmpegReady by Engine.ffmpegReady.collectAsState()
     val motion = Motion.enabled(context)
     val queueState by Queue.state.collectAsState()
-    val doneTasks = remember(queueState.tasks) {
-        queueState.tasks
+    val browserQueueState by com.suhub.app.BrowserQueue.state.collectAsState()
+    val allTasks = queueState.tasks + browserQueueState.tasks
+    val doneTasks = remember(allTasks) {
+        allTasks
             .filter { it.status == TaskStatus.DONE }
             .sortedByDescending { if (it.finishedAt > 0L) it.finishedAt else it.createdAt }
     }
     val recentDownloads = doneTasks.take(3)
-    val activeDownloads = queueState.tasks.count { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+    val activeDownloads = allTasks.count { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
     var homeFree by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(queueState.tasks.size) {
+    LaunchedEffect(allTasks.size) {
         homeFree = withContext(Dispatchers.IO) { Files.freeBytes(app) }
     }
 
@@ -226,6 +231,8 @@ fun HomeScreen(
         preview = null
         playlist = null
         error = null
+        formatError = null
+        formatsLoading = false
         loading = false
         justQueued = false
         queuedCount = 0
@@ -245,21 +252,86 @@ fun HomeScreen(
             val result = withContext(Dispatchers.IO) { PreviewReader.probe(app, clean) }
             when (result) {
                 is LinkProbeResult.Single -> {
-                    preview = result.preview
-                    pickedFormat = MediaFormats.defaultFor(mode, result.preview.formats)
-                    if (result.preview.subtitleLangs.isNotEmpty()) {
-                        SubtitleChoices.update(result.preview.subtitleLangs)
+                    var p = result.preview
+                    if (p.formats.isEmpty()) {
+                        formatsLoading = true
+                        val probe = withContext(Dispatchers.IO) { PreviewReader.formats(app, clean) }
+                        formatsLoading = false
+                        if (probe.error.isNotBlank()) {
+                            formatError = probe.error
+                        } else {
+                            p = p.copy(
+                                formats = probe.formats,
+                                subtitleLangs = if (probe.subtitleLangs.isNotEmpty()) probe.subtitleLangs else p.subtitleLangs,
+                                durationSec = if (p.durationSec > 0L) p.durationSec else probe.durationSec
+                            )
+                            if (probe.formats.isEmpty()) formatError = "The engine returned no formats for this link"
+                        }
+                    }
+                    preview = p
+                    pickedFormat = MediaFormats.defaultFor(mode, p.formats)
+                    if (p.subtitleLangs.isNotEmpty()) {
+                        SubtitleChoices.update(p.subtitleLangs)
                     }
                 }
                 is LinkProbeResult.Playlist -> {
                     playlist = result.info
                 }
-                null -> error = "Could not read this link"
+                null -> {
+                    val line = PreviewReader.errorLine("")
+                    error = line
+                    formatError = line
+                }
             }
         } catch (t: Throwable) {
-            error = "Could not read this link"
+            val line = PreviewReader.errorLine(t.message)
+            error = line
+            formatError = line
         } finally {
             loading = false
+            formatsLoading = false
+        }
+    }
+
+    val retryFormats: () -> Unit = {
+        val target = clean
+        if (target.isNotBlank() && !formatsLoading) {
+            formatsLoading = true
+            formatError = null
+            scope.launch {
+                val probe = withContext(Dispatchers.IO) { PreviewReader.formats(app, target) }
+                formatsLoading = false
+                if (probe.error.isNotBlank()) {
+                    formatError = probe.error
+                } else {
+                    val base = preview
+                    if (base != null) {
+                        preview = base.copy(
+                            formats = probe.formats,
+                            subtitleLangs = if (probe.subtitleLangs.isNotEmpty()) probe.subtitleLangs else base.subtitleLangs,
+                            durationSec = if (base.durationSec > 0L) base.durationSec else probe.durationSec
+                        )
+                    }
+                    pickedFormat = MediaFormats.defaultFor(mode, probe.formats)
+                    if (probe.formats.isEmpty()) formatError = "The engine returned no formats for this link"
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = searchOpen || scanning || sheetOpen || playlist != null || preview != null || error != null) {
+        when {
+            sheetOpen -> sheetOpen = false
+            playlist != null -> playlist = null
+            searchOpen -> searchOpen = false
+            scanning -> scanning = false
+            preview != null || error != null -> {
+                link = ""
+                preview = null
+                error = null
+                formatError = null
+                pickedFormat = null
+            }
         }
     }
 
@@ -375,6 +447,9 @@ fun HomeScreen(
                 subLangs = it
                 Prefs.setSubtitleLangs(context, it)
             },
+            formatError = formatError,
+            formatsLoading = formatsLoading,
+            onRetry = retryFormats,
             onClose = { sheetOpen = false }
         )
         return

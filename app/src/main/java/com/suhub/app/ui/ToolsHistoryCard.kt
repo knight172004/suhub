@@ -34,10 +34,11 @@ import java.util.Locale
 @Composable
 fun HistoryCard() {
     val context = LocalContext.current
-    val state by Queue.state.collectAsState()
+    val appState by Queue.state.collectAsState()
+    val browserState by com.suhub.app.BrowserQueue.state.collectAsState()
     var entries by remember { mutableStateOf<List<HistoryStore.Entry>?>(null) }
 
-    val doneCount = state.tasks.count { it.status == TaskStatus.DONE }
+    val doneCount = (appState.tasks + browserState.tasks).count { it.status == TaskStatus.DONE }
     LaunchedEffect(doneCount) {
         val app = context.applicationContext
         entries = withContext(Dispatchers.IO) { HistoryStore.list(app) }

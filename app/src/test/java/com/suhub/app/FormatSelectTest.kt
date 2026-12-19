@@ -82,8 +82,9 @@ class FormatSelectTest {
     }
 
     @Test
-    fun hlsDownloaderPreference() {
-        assertEquals("--hls-prefer-ffmpeg" to "true", FormatSelect.hlsPreferArg(true))
-        assertEquals("--hls-prefer-native" to "true", FormatSelect.hlsPreferArg(false))
+    fun hlsDownloaderPreferenceIsAStandaloneFlag() {
+        assertEquals("--hls-prefer-ffmpeg", FormatSelect.hlsPreferArg(true))
+        assertEquals("--hls-prefer-native", FormatSelect.hlsPreferArg(false))
+        assertFalse(FormatSelect.hlsPreferArg(true).contains("true"))
     }
 }

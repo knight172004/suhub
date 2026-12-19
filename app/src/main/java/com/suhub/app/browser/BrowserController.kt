@@ -1600,6 +1600,13 @@ class BrowserController(private val context: Context) : BrowserHost {
         }
     }
 
+    /** True when Back can still step back in the active tab or show its browser home. */
+    fun canStepBack(tab: BrowserTab): Boolean {
+        if (tab.id != activeId) return false
+        if (tab.url == null || tab.showHome) return false
+        return views[tab.id]?.canGoBack() == true || tab.historyIndex > 0
+    }
+
     /** Shows Suhub's start page over the active tab without closing or reloading it. */
     fun goHome() {
         activeTab()?.let { showBrowserHome(it) }

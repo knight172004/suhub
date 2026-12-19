@@ -76,7 +76,11 @@ object FormatSelect {
         return if (listed.isEmpty()) NO_VARIANT else NO_VARIANT + " · manifest lists: " + listed.joinToString(", ")
     }
 
-    /** yt-dlp HLS downloader preference: ffmpeg when it is ready, otherwise the native downloader. */
-    fun hlsPreferArg(ffmpegReady: Boolean): Pair<String, String> =
-        if (ffmpegReady) "--hls-prefer-ffmpeg" to "true" else "--hls-prefer-native" to "true"
+    /**
+     * yt-dlp HLS downloader preference: ffmpeg when it is ready, otherwise the native downloader.
+     * A standalone boolean flag with no value; passing "true" beside it made yt-dlp read "true"
+     * as the URL ("[generic] 'true' is not a valid URL").
+     */
+    fun hlsPreferArg(ffmpegReady: Boolean): String =
+        if (ffmpegReady) "--hls-prefer-ffmpeg" else "--hls-prefer-native"
 }

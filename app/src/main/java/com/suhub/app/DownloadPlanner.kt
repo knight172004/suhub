@@ -7,11 +7,11 @@ import com.suhub.app.browser.ResourceKind
 import com.suhub.app.browser.SiteEngines
 import java.util.Locale
 
-enum class PlanKind { HLS, DASH, PAIR, DIRECT, YTDLP }
+enum class PlanKind { HLS, DASH, PAIR, DIRECT, UNSUPPORTED }
 
 /** How a chosen variant or media link will be downloaded, with the engine that owns it. */
 data class DownloadPlan(
-    val kind: PlanKind = PlanKind.YTDLP,
+    val kind: PlanKind = PlanKind.UNSUPPORTED,
     val url: String = "",
     val formatId: String? = null,
     val audioUrl: String = "",
@@ -24,10 +24,11 @@ data class DownloadPlan(
 )
 
 /**
- * Engine tag carried on every queue task's formatId. Two engines live side by side:
- * the app engine (yt-dlp, for Home and pasted links) and the Suhub browser engine
- * (site engines + our own HLS/DASH/pair downloader, for everything from the browser).
- * Auto lets a browser task fall back to yt-dlp only when its own Suhub route fails.
+ * Engine tag carried on every queue task's formatId. Two engines live side by side and never
+ * cross: the app engine (yt-dlp) for Home and pasted links, and the Suhub browser engine
+ * (site engines + our own HLS/DASH/pair downloader) for everything the browser finds.
+ * A browser task always carries a Suhub tag; when the Suhub engine cannot download it the
+ * task is refused, never handed to yt-dlp.
  */
 object RouteCodec {
     const val HLS = "suhub-hls"
@@ -35,8 +36,11 @@ object RouteCodec {
     const val DASH = "suhub-dash"
     const val DIRECT = "suhub-direct"
     const val YTDLP = "suhub-ytdlp"
-    const val AUTO = "suhub-auto"
+    /** Legacy 3.2.0-3.2.1 tag that allowed a yt-dlp fallback; read for old rows, never produced. */
+    const val LEGACY_AUTO = "suhub-auto"
     private const val SEP = "|"
+
+    enum class Route { HLS, PAIR, DASH, DIRECT, YTDLP, UNSUPPORTED }
 
     private fun tagged(tag: String, payload: String): String =
         if (payload.isBlank()) tag else tag + SEP + payload
@@ -45,7 +49,6 @@ object RouteCodec {
     fun pair(audioUrl: String = ""): String = tagged(PAIR, audioUrl)
     fun dash(height: Int = 0): String = tagged(DASH, if (height > 0) height.toString() else "")
     fun ytdlp(format: String = ""): String = tagged(YTDLP, format)
-    fun auto(inner: String): String = tagged(AUTO, inner)
 
     fun tag(formatId: String?): String {
         val f = formatId.orEmpty()
@@ -58,14 +61,49 @@ object RouteCodec {
         return if (i < 0) "" else f.substring(i + 1)
     }
 
+    /** Unwraps a legacy auto tag onto its inner route; every other id comes back unchanged. */
+    fun normalized(formatId: String?): String? {
+        var f = formatId
+        var guard = 0
+        while (f != null && tag(f) == LEGACY_AUTO && guard++ < 2) {
+            f = payload(f).ifBlank { null }
+        }
+        return f
+    }
+
+    /**
+     * The engine route for a task. A legacy auto tag only keeps a Suhub route when its inner
+     * route is one; anything else resolves to UNSUPPORTED so the browser never reaches yt-dlp.
+     */
+    fun route(formatId: String?): Route {
+        val raw = formatId.orEmpty()
+        if (tag(raw) == LEGACY_AUTO) {
+            val inner = normalized(raw) ?: return Route.UNSUPPORTED
+            return when (tag(inner)) {
+                HLS -> Route.HLS
+                PAIR -> Route.PAIR
+                DASH -> Route.DASH
+                DIRECT -> Route.DIRECT
+                else -> Route.UNSUPPORTED
+            }
+        }
+        return when (tag(raw)) {
+            HLS -> Route.HLS
+            PAIR -> Route.PAIR
+            DASH -> Route.DASH
+            DIRECT -> Route.DIRECT
+            YTDLP -> Route.YTDLP
+            else -> Route.YTDLP
+        }
+    }
+
     fun isHls(formatId: String?): Boolean = tag(formatId) == HLS
     fun isPair(formatId: String?): Boolean = tag(formatId) == PAIR
     fun isDash(formatId: String?): Boolean = tag(formatId) == DASH
     fun isDirect(formatId: String?): Boolean = tag(formatId) == DIRECT
     fun isYtdlp(formatId: String?): Boolean = tag(formatId) == YTDLP
-    fun isAuto(formatId: String?): Boolean = tag(formatId) == AUTO
     fun isSuhub(formatId: String?): Boolean =
-        tag(formatId) in setOf(HLS, PAIR, DASH, DIRECT, AUTO)
+        route(formatId) in setOf(Route.HLS, Route.PAIR, Route.DASH, Route.DIRECT)
 
     fun audioUrl(formatId: String?): String =
         if (isHls(formatId) || isPair(formatId)) payload(formatId) else ""
@@ -76,30 +114,25 @@ object RouteCodec {
 
     /** The yt-dlp format selector carried by a task, or null when the task is not a yt-dlp task. */
     fun ytdlpFormat(formatId: String?): String? {
-        val f = formatId.orEmpty()
+        val raw = formatId.orEmpty()
+        if (tag(raw) == LEGACY_AUTO) return null
         if (isYtdlp(formatId)) return payload(formatId).takeIf { it.isNotBlank() }
-        if (f.isBlank() || isSuhub(formatId)) return null
-        return f
+        if (raw.isBlank() || isSuhub(formatId)) return null
+        return raw
     }
 
-    /** The engine a task is tagged with: suhub, ytdlp or auto. */
-    fun engineOf(formatId: String?): String = when {
-        isAuto(formatId) -> "auto"
-        isSuhub(formatId) -> "suhub"
-        else -> "ytdlp"
-    }
+    /** The engine a task is tagged with: suhub or ytdlp. */
+    fun engineOf(formatId: String?): String =
+        if (route(formatId) == Route.YTDLP) "ytdlp" else "suhub"
 
-    fun engineLabel(formatId: String?): String = when (engineOf(formatId)) {
-        "auto" -> "Auto"
-        "suhub" -> "Suhub engine"
-        else -> "yt-dlp"
-    }
+    fun engineLabel(formatId: String?): String =
+        if (route(formatId) == Route.YTDLP) "yt-dlp" else "Suhub engine"
 }
 
 /**
- * Picks the engine and download route for a chosen variant:
- * Suhub browser engine by default (our HLS, DASH and direct/pair downloaders), the yt-dlp
- * app engine only when yt-dlp is chosen or Auto falls back, and never a silent crossing.
+ * Picks the download route for a chosen browser variant. Everything here belongs to the Suhub
+ * browser engine (our HLS, DASH and direct/pair downloaders); there is no yt-dlp route and no
+ * fallback to it. A case the browser engine cannot handle comes back with a refusal reason.
  */
 object DownloadPlanner {
     private val directExts = setOf(
@@ -166,17 +199,6 @@ object DownloadPlanner {
         return m.groupValues[1]
     }
 
-    private fun youtubeFormat(selector: String, variant: MediaVariant?, variants: List<MediaVariant>): String {
-        if (selector.isBlank()) return FormatSelect.VIDEO
-        if (variant == null) return selector
-        if (variant.audioOnly) return selector
-        if (MediaDetect.hasAudioCodec(variant.codecs)) return selector
-        val bestAudio = variants.filter {
-            it.audioOnly && variantAvailable(it) && it.selector.isNotBlank()
-        }.maxByOrNull { it.bandwidthKbps }?.selector
-        return if (bestAudio != null) selector + "+" + bestAudio else selector
-    }
-
     private fun qualityOf(v: MediaVariant?): String {
         if (v == null) return ""
         if (v.height > 0) return v.height.toString() + "p"
@@ -184,30 +206,29 @@ object DownloadPlanner {
         return if (v.audioOnly) "audio" else ""
     }
 
-    private fun ytdlpPlan(
+    private fun refused(
         url: String,
+        engineId: String,
+        engineName: String,
         format: String,
-        formatLabel: String,
         quality: String,
         headers: List<String>,
-        wrappedAuto: Boolean = false
-    ): DownloadPlan {
-        val inner = RouteCodec.ytdlp(format)
-        return DownloadPlan(
-            kind = PlanKind.YTDLP,
-            url = url,
-            formatId = if (wrappedAuto) RouteCodec.auto(inner) else inner,
-            engineId = "ytdlp",
-            engineName = "yt-dlp",
-            format = formatLabel,
-            quality = quality,
-            headers = headers
-        )
-    }
+        reason: String
+    ) = DownloadPlan(
+        kind = PlanKind.UNSUPPORTED,
+        url = url,
+        engineId = engineId,
+        engineName = engineName,
+        format = format,
+        quality = quality,
+        headers = headers,
+        refusal = reason
+    )
 
     /**
-     * [engineChoice]: "suhub" (Suhub engine only, refuse when it cannot), "ytdlp" (yt-dlp only)
-     * or "auto" (Suhub engine, with a yt-dlp fallback only for this task when chosen).
+     * Plans a browser download with the Suhub engine only. Every successful plan carries a
+     * Suhub route tag (hls, pair, dash or direct); when the engine cannot take the link the
+     * plan comes back with a refusal reason instead of a yt-dlp fallback.
      */
     fun plan(
         pageUrl: String,
@@ -216,10 +237,8 @@ object DownloadPlanner {
         variants: List<MediaVariant>,
         resourceKind: ResourceKind,
         resourceFormat: String,
-        engineId: String = "",
-        engineChoice: String = "auto"
+        engineId: String = ""
     ): DownloadPlan {
-        val choice = if (engineChoice == "suhub" || engineChoice == "ytdlp") engineChoice else "auto"
         val engine = SiteEngines.byId(engineId)
             ?: SiteEngines.engineForUrl(mediaUrl)
             ?: SiteEngines.engineForUrl(pageUrl)
@@ -229,14 +248,14 @@ object DownloadPlanner {
         val engineName = engine?.name ?: SiteEngines.FALLBACK_NAME
         val variant = chosen ?: bestVariant(variants)
         if (variant != null && !variantAvailable(variant)) {
-            return DownloadPlan(
-                kind = PlanKind.YTDLP,
+            return refused(
                 url = mediaUrl,
                 engineId = engine?.id.orEmpty(),
                 engineName = engineName,
                 format = variantFormat(variant),
+                quality = qualityOf(variant),
                 headers = headers,
-                refusal = variant.refusal.ifBlank { FormatSelect.NO_VARIANT }
+                reason = variant.refusal.ifBlank { FormatSelect.NO_VARIANT }
             )
         }
         val variantUrl = variant?.url.orEmpty()
@@ -244,45 +263,6 @@ object DownloadPlanner {
         val format = variant?.let { variantFormat(it) } ?: resourceFormat.ifBlank { MediaDetect.formatOf(url) }
         val quality = qualityOf(variant)
         val isAudio = variant?.audioOnly == true || resourceKind == ResourceKind.AUDIO
-        val target = pageUrl.takeIf { BrowserUrl.isHttp(it) } ?: url
-
-        // yt-dlp chosen explicitly: the app engine does the download.
-        if (choice == "ytdlp") {
-            val rawSelector = variant?.selector?.takeIf { it.isNotBlank() }
-                ?: if (engine?.id == "youtube") FormatSelect.VIDEO else FormatSelect.selector(isAudio, null)
-            val selector = if (engine?.id == "youtube") youtubeFormat(rawSelector, variant, variants) else rawSelector
-            return ytdlpPlan(
-                url = if (engine?.id == "youtube") target else url,
-                format = selector,
-                formatLabel = format.ifBlank { "MP4" },
-                quality = quality,
-                headers = headers
-            )
-        }
-
-        fun wrap(inner: String): String = if (choice == "auto") RouteCodec.auto(inner) else inner
-
-        fun autoFallback(refusal: String, selector: String? = null): DownloadPlan {
-            if (choice == "auto") {
-                return ytdlpPlan(
-                    url = if (engine?.id == "youtube") target else url,
-                    format = selector ?: FormatSelect.selector(isAudio, null),
-                    formatLabel = format.ifBlank { "MP4" },
-                    quality = quality,
-                    headers = headers
-                )
-            }
-            return DownloadPlan(
-                kind = PlanKind.YTDLP,
-                url = url,
-                engineId = engine?.id.orEmpty(),
-                engineName = engineName,
-                format = format,
-                quality = quality,
-                headers = headers,
-                refusal = refusal
-            )
-        }
 
         // Our own HLS engine.
         val hls = MediaDetect.isHls(url) ||
@@ -293,7 +273,7 @@ object DownloadPlanner {
             return DownloadPlan(
                 kind = PlanKind.HLS,
                 url = url,
-                formatId = wrap(RouteCodec.hls(audioUrl)),
+                formatId = RouteCodec.hls(audioUrl),
                 audioUrl = audioUrl,
                 engineId = engine?.id ?: SiteEngines.HLS.id,
                 engineName = if (engine == null) SiteEngines.HLS.name else engineName,
@@ -308,7 +288,7 @@ object DownloadPlanner {
             return DownloadPlan(
                 kind = PlanKind.DASH,
                 url = url,
-                formatId = wrap(RouteCodec.dash(variant?.height ?: 0)),
+                formatId = RouteCodec.dash(variant?.height ?: 0),
                 engineId = engine?.id ?: SiteEngines.DASH.id,
                 engineName = engine?.name ?: SiteEngines.DASH.name,
                 format = "DASH",
@@ -318,7 +298,6 @@ object DownloadPlanner {
         }
 
         if (engine?.id == "youtube") {
-            val selector = variant?.selector.orEmpty().ifBlank { itagFromUrl(url) }
             val direct = variant != null && variantUrl.isNotBlank() && BrowserUrl.isHttp(variantUrl) &&
                 !variantUrl.startsWith(pageUrl, ignoreCase = true)
             if (direct && variant != null) {
@@ -331,7 +310,7 @@ object DownloadPlanner {
                         return DownloadPlan(
                             kind = PlanKind.PAIR,
                             url = variantUrl,
-                            formatId = wrap(RouteCodec.pair(bestAudio.url)),
+                            formatId = RouteCodec.pair(bestAudio.url),
                             audioUrl = bestAudio.url,
                             engineId = "youtube",
                             engineName = "YouTube",
@@ -344,7 +323,7 @@ object DownloadPlanner {
                 return DownloadPlan(
                     kind = PlanKind.DIRECT,
                     url = variantUrl,
-                    formatId = wrap(RouteCodec.DIRECT),
+                    formatId = RouteCodec.DIRECT,
                     engineId = "youtube",
                     engineName = "YouTube",
                     format = format.ifBlank { "MP4" },
@@ -352,9 +331,14 @@ object DownloadPlanner {
                     headers = headers
                 )
             }
-            return autoFallback(
-                "Signature required: this YouTube format has no direct URL; pick Auto or yt-dlp",
-                selector = if (selector.isBlank()) FormatSelect.VIDEO else youtubeFormat(selector, variant, variants)
+            return refused(
+                url = variantUrl.takeIf { BrowserUrl.isHttp(it) } ?: mediaUrl,
+                engineId = "youtube",
+                engineName = "YouTube",
+                format = format.ifBlank { "MP4" },
+                quality = quality,
+                headers = headers,
+                reason = "Signature required: this YouTube format has no direct URL, not supported by the Suhub engine"
             )
         }
 
@@ -363,7 +347,7 @@ object DownloadPlanner {
             return DownloadPlan(
                 kind = PlanKind.DIRECT,
                 url = variantUrl,
-                formatId = wrap(RouteCodec.DIRECT),
+                formatId = RouteCodec.DIRECT,
                 audioUrl = "",
                 engineId = engine?.id.orEmpty(),
                 engineName = engineName,
@@ -377,7 +361,7 @@ object DownloadPlanner {
             return DownloadPlan(
                 kind = PlanKind.DIRECT,
                 url = url,
-                formatId = wrap(RouteCodec.DIRECT),
+                formatId = RouteCodec.DIRECT,
                 audioUrl = "",
                 engineId = engine?.id.orEmpty(),
                 engineName = engineName,
@@ -386,6 +370,14 @@ object DownloadPlanner {
                 headers = headers
             )
         }
-        return autoFallback("Unsupported stream for the Suhub engine")
+        return refused(
+            url = url,
+            engineId = engine?.id.orEmpty(),
+            engineName = engineName,
+            format = format,
+            quality = quality,
+            headers = headers,
+            reason = "Unsupported stream: the Suhub engine cannot download this link"
+        )
     }
 }

@@ -23,7 +23,7 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Queue.init(applicationContext)
+        Queues.initAll(applicationContext)
         AppLock.init(applicationContext)
         resumeIfWaiting()
         askLegacyStoragePermission()
@@ -167,8 +167,8 @@ class MainActivity : ComponentActivity() {
 
     /** Waiting work left by a restart or a closed service picks up again when the app opens. */
     private fun resumeIfWaiting() {
-        val statuses = Queue.snapshot().tasks.map { it.status }
-        if (BootDecision.resumeOnStart(statuses, Queue.isPaused())) {
+        val statuses = Queues.tasks().map { it.status }
+        if (BootDecision.resumeOnStart(statuses, Queue.isPaused() && BrowserQueue.isPaused())) {
             try {
                 DownloadService.start(applicationContext)
             } catch (t: Throwable) {

@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.Files
 import com.suhub.app.Prefs
-import com.suhub.app.Queue
+import com.suhub.app.Queues
 import com.suhub.app.TaskStatus
 import com.suhub.app.Tokens
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +69,7 @@ fun StorageCard() {
 
     LaunchedEffect(refresh) {
         val app = context.applicationContext
-        val activeIds = Queue.snapshot().tasks
+        val activeIds = Queues.tasks()
             .filter {
                 it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING || it.status == TaskStatus.PAUSED
             }
@@ -173,7 +173,7 @@ fun StorageCard() {
             onClick = {
                 scope.launch {
                     val app = context.applicationContext
-                    val activeIds = Queue.snapshot().tasks
+                    val activeIds = Queues.tasks()
                         .filter {
                             it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING || it.status == TaskStatus.PAUSED
                         }

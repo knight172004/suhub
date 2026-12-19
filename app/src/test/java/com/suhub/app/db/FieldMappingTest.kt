@@ -58,6 +58,7 @@ class FieldMappingTest {
             finishedAt = 22L
         )
         val row = task.toEntity(3)
+        assertEquals("app", row.lane)
         assertEquals("t1", row.id)
         assertEquals(3, row.position)
         assertTrue(FakeCrypto.sealed(row.url))

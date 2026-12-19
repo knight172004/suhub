@@ -27,6 +27,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -72,7 +73,9 @@ import com.suhub.app.Library
 import com.suhub.app.Net
 import com.suhub.app.NotifPermission
 import com.suhub.app.Prefs
-import com.suhub.app.Queue
+import com.suhub.app.Lane
+import com.suhub.app.LaneQueue
+import com.suhub.app.Queues
 import com.suhub.app.ScheduleTime
 import com.suhub.app.SpeedLimit
 import com.suhub.app.Task
@@ -88,10 +91,14 @@ import java.util.UUID
 @Composable
 fun DownloadsScreen(
     onPlay: (List<PlayerItem>, Int) -> Unit,
-    onOpenBrowser: () -> Unit = {}
+    onOpenBrowser: () -> Unit = {},
+    lane: Lane = Lane.APP,
+    onLaneChange: (Lane) -> Unit = {}
 ) {
     val context = LocalContext.current
     val app = context.applicationContext
+    // Each download system keeps its own queue and its own rows; this screen shows one at a time.
+    val queue = Queues.of(lane)
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     var optionsOpen by remember { mutableStateOf(false) }
@@ -102,7 +109,7 @@ fun DownloadsScreen(
     val deleteWithUndo: (Task) -> Unit = { task ->
         scope.launch {
             val entry = withContext(Dispatchers.IO) { Trash.put(app, task) }
-            Queue.remove(task.id)
+            queue.remove(task.id)
             if (entry != null) {
                 val result = snackbar.showSnackbar(
                     message = "Moved to trash",
@@ -113,7 +120,7 @@ fun DownloadsScreen(
                 if (result == SnackbarResult.ActionPerformed) {
                     val saved = withContext(Dispatchers.IO) { Trash.restore(app, entry.id) }
                     if (saved != null) {
-                        Queue.add(
+                        queue.add(
                             task.copy(
                                 fileUri = saved.uri,
                                 fileName = saved.name,
@@ -139,7 +146,7 @@ fun DownloadsScreen(
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) {
             scope.launch {
-                val text = LinkImport.export(Queue.snapshot())
+                val text = LinkImport.export(queue.snapshot())
                 val ok = withContext(Dispatchers.IO) {
                     try {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -177,11 +184,11 @@ fun DownloadsScreen(
                     val tasks = links.map { url ->
                         Task(id = UUID.randomUUID().toString(), url = url, mode = Mode.VIDEO, createdAt = now)
                     }
-                    val fresh = Duplicates.filterNew(Queue.snapshot().tasks, tasks)
+                    val fresh = Duplicates.filterNew(queue.snapshot().tasks, tasks)
                     if (fresh.isEmpty()) {
                         optionsNote = "Already in downloads"
                     } else {
-                        Queue.addAll(fresh)
+                        queue.addAll(fresh)
                         DownloadService.start(context)
                         val skipped = tasks.size - fresh.size
                         optionsNote = if (skipped > 0) "Added ${fresh.size}, skipped $skipped" else "Added " + fresh.size + " links"
@@ -190,7 +197,7 @@ fun DownloadsScreen(
             }
         }
     }
-    val state by Queue.state.collectAsState()
+    val state by queue.state.collectAsState()
     val active = state.tasks.filter { it.status != TaskStatus.DONE }
     val done = state.tasks.filter { it.status == TaskStatus.DONE }
     val playableDone = remember(done) {
@@ -242,12 +249,25 @@ fun DownloadsScreen(
         ScreenHeader(title = "Downloads")
         Spacer(Modifier.height(Tokens.Space8.dp))
         Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
+        ) {
+            listOf(Lane.APP to "App", Lane.BROWSER to "Browser").forEach { (id, label) ->
+                FilterChip(
+                    selected = lane == id,
+                    onClick = { onLaneChange(id) },
+                    label = { Text(label, fontSize = 12.sp, maxLines = 1) }
+                )
+            }
+        }
+        Spacer(Modifier.height(Tokens.Space8.dp))
+        Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
         ) {
             if (done.isNotEmpty()) {
                 OutlinedButton(
-                    onClick = { Queue.clearFinished() },
+                    onClick = { queue.clearFinished() },
                     modifier = Modifier.height(Tokens.ButtonCompact.dp),
                     contentPadding = PaddingValues(horizontal = Tokens.Space12.dp, vertical = 0.dp)
                 ) { Text("Clear finished", fontSize = 12.sp, maxLines = 1) }
@@ -262,7 +282,7 @@ fun DownloadsScreen(
                     onClick = {
                         Haptics.tap(view)
                         val nowPaused = !state.paused
-                        Queue.setPaused(nowPaused)
+                        queue.setPaused(nowPaused)
                         if (!nowPaused) DownloadService.start(context)
                     },
                     modifier = Modifier.height(Tokens.ButtonCompact.dp),
@@ -316,7 +336,7 @@ fun DownloadsScreen(
 
         active.forEach { task ->
             key(task.id) {
-                AppearIn { ActiveRow(task) }
+                AppearIn { ActiveRow(task, queue) }
             }
             Spacer(Modifier.height(Tokens.Space12.dp))
         }
@@ -372,7 +392,7 @@ fun DownloadsScreen(
             note = optionsNote,
             onChangeFolder = { treePicker.launch(null) },
             onClearFinished = {
-                Queue.clearFinished()
+                queue.clearFinished()
                 optionsNote = "Finished downloads cleared"
             },
             onExport = { exportLauncher.launch("suhub-links.txt") },
@@ -533,7 +553,7 @@ private fun isToday(millis: Long, now: Long): Boolean {
 }
 
 @Composable
-private fun ActiveRow(task: Task) {
+private fun ActiveRow(task: Task, queue: LaneQueue) {
     val context = LocalContext.current
     Card(
         shape = RoundedCornerShape(Tokens.Radius20.dp),
@@ -594,14 +614,14 @@ private fun ActiveRow(task: Task) {
                 when (task.status) {
                     TaskStatus.QUEUED, TaskStatus.RUNNING -> {
                         if (task.status == TaskStatus.QUEUED) {
-                            IconButton(onClick = { Queue.moveUp(task.id) }) {
+                            IconButton(onClick = { queue.moveUp(task.id) }) {
                                 Icon(
                                     imageVector = Icons.Filled.KeyboardArrowUp,
                                     contentDescription = "Move up",
                                     modifier = Modifier.size(Tokens.Icon24.dp)
                                 )
                             }
-                            IconButton(onClick = { Queue.moveDown(task.id) }) {
+                            IconButton(onClick = { queue.moveDown(task.id) }) {
                                 Icon(
                                     imageVector = Icons.Filled.KeyboardArrowDown,
                                     contentDescription = "Move down",
@@ -618,7 +638,7 @@ private fun ActiveRow(task: Task) {
                     }
                     TaskStatus.PAUSED -> {
                         TextButton(onClick = {
-                            Queue.resume(task.id)
+                            queue.resume(task.id)
                             DownloadService.start(context)
                         }) { Text("Resume") }
                         TextButton(onClick = {
@@ -629,7 +649,7 @@ private fun ActiveRow(task: Task) {
                         if (task.fallbackUrl != null) {
                             TextButton(onClick = {
                                 val found = task.fallbackUrl ?: return@TextButton
-                                Queue.update(task.id) {
+                                queue.update(task.id) {
                                     it.copy(
                                         url = found,
                                         direct = true,
@@ -647,10 +667,10 @@ private fun ActiveRow(task: Task) {
                             }) { Text("Use found file") }
                         }
                         TextButton(onClick = {
-                            Queue.retry(task.id)
+                            queue.retry(task.id)
                             DownloadService.start(context)
                         }) { Text("Retry") }
-                        TextButton(onClick = { Queue.remove(task.id) }) { Text("Remove") }
+                        TextButton(onClick = { queue.remove(task.id) }) { Text("Remove") }
                     }
                     else -> {}
                 }

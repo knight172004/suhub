@@ -151,8 +151,11 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
     val active = controller.activeTab()
     val version = controller.dataVersion
     val queueState by Queue.state.collectAsState()
+    val browserQueueState by com.suhub.app.BrowserQueue.state.collectAsState()
     val bannerState by DownloadFeed.banner.collectAsState()
-    val bannerTask = bannerState?.let { b -> queueState.tasks.firstOrNull { it.id == b.taskId } }
+    val bannerTask = bannerState?.let { b ->
+        (queueState.tasks + browserQueueState.tasks).firstOrNull { it.id == b.taskId }
+    }
     LaunchedEffect(bannerState?.taskId, bannerTask?.status) {
         val b = bannerState ?: return@LaunchedEffect
         val status = bannerTask?.status
@@ -246,8 +249,16 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
             focusManager.clearFocus()
         } else if (overlay.isNotEmpty()) {
             overlay = ""
+        } else if (pdfUri != null) {
+            pdfUri = null
         } else {
-            controller.activeTab()?.let { controller.back(it) }
+            val tab = controller.activeTab()
+            if (tab != null && controller.canStepBack(tab)) {
+                controller.back(tab)
+            } else {
+                // Browser has nowhere left to step: Back goes to the app's Home tab, not out of the app.
+                onOpenTab(0)
+            }
         }
     }
 

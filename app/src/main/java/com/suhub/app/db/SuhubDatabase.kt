@@ -22,7 +22,7 @@ import kotlinx.coroutines.runBlocking
         PlaylistEntity::class,
         PlaylistItemEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SuhubDatabase : RoomDatabase() {
@@ -31,6 +31,13 @@ abstract class SuhubDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE queue_tasks ADD COLUMN authHeaders TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /** Adds the lane column; every row that already exists belongs to the app lane. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE queue_tasks ADD COLUMN lane TEXT NOT NULL DEFAULT 'app'")
             }
         }
     }
@@ -45,6 +52,7 @@ abstract class SuhubDatabase : RoomDatabase() {
 object SuhubDb {
     const val NAME = "suhub.db"
     const val KEY_PAUSED = "queue_paused"
+    const val KEY_PAUSED_BROWSER = "browser_queue_paused"
 
     @Volatile
     private var instance: SuhubDatabase? = null
@@ -65,7 +73,7 @@ object SuhubDb {
     }
 
     private fun builder(app: Context): SuhubDatabase = Room.databaseBuilder(app, SuhubDatabase::class.java, NAME)
-        .addMigrations(SuhubDatabase.MIGRATION_1_2)
+        .addMigrations(SuhubDatabase.MIGRATION_1_2, SuhubDatabase.MIGRATION_2_3)
         .fallbackToDestructiveMigration()
         .build()
 

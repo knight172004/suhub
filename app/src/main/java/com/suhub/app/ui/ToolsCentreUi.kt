@@ -69,6 +69,7 @@ import com.suhub.app.MediaInfo
 import com.suhub.app.Mode
 import com.suhub.app.Prefs
 import com.suhub.app.Queue
+import com.suhub.app.Queues
 import com.suhub.app.StorageAnalyzer
 import com.suhub.app.Task
 import com.suhub.app.Tokens
@@ -538,7 +539,7 @@ private fun addLinks(context: Context, links: List<String>): String {
             createdAt = now
         )
     }
-    val fresh = Duplicates.filterNew(Queue.snapshot().tasks, tasks)
+    val fresh = Duplicates.filterNew(Queues.tasks(), tasks)
     if (fresh.isEmpty()) return "Already in downloads"
     Queue.addAll(fresh)
     DownloadService.start(context)
@@ -686,7 +687,9 @@ private fun PrivateFilesPanel() {
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { FileOps.delete(context.applicationContext, file.uri) }
                         if (ok) {
-                            Queue.snapshot().tasks.filter { it.fileUri == file.uri }.forEach { Queue.remove(it.id) }
+                            Queues.all().forEach { q ->
+                                q.snapshot().tasks.filter { it.fileUri == file.uri }.forEach { q.remove(it.id) }
+                            }
                             note = "Deleted " + file.name
                             refresh += 1
                         } else {
@@ -700,8 +703,8 @@ private fun PrivateFilesPanel() {
                             FileOps.moveToPrivate(context.applicationContext, file)
                         }
                         if (moved != null) {
-                            Queue.snapshot().tasks.filter { it.fileUri == file.uri }.forEach { t ->
-                                Queue.update(t.id) {
+                            Queues.tasks().filter { it.fileUri == file.uri }.forEach { t ->
+                                Queues.of(t.lane).update(t.id) {
                                     it.copy(fileUri = moved.uri, fileName = moved.name, sizeBytes = moved.sizeBytes)
                                 }
                             }
@@ -729,7 +732,9 @@ private fun PrivateFilesPanel() {
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { FileOps.delete(context.applicationContext, file.uri) }
                         if (ok) {
-                            Queue.snapshot().tasks.filter { it.fileUri == file.uri }.forEach { Queue.remove(it.id) }
+                            Queues.all().forEach { q ->
+                                q.snapshot().tasks.filter { it.fileUri == file.uri }.forEach { q.remove(it.id) }
+                            }
                             note = "Deleted " + file.name
                             refresh += 1
                         } else {
@@ -749,8 +754,8 @@ private fun PrivateFilesPanel() {
             onConfirm = { newName ->
                 val updated = FileOps.rename(context, target, newName)
                 if (updated != null) {
-                    Queue.snapshot().tasks.filter { it.fileUri == target.uri }.forEach { t ->
-                        Queue.update(t.id) { it.copy(fileUri = updated.uri, fileName = updated.name) }
+                    Queues.tasks().filter { it.fileUri == target.uri }.forEach { t ->
+                        Queues.of(t.lane).update(t.id) { it.copy(fileUri = updated.uri, fileName = updated.name) }
                     }
                     renameTarget = null
                     note = "Renamed to " + updated.name
@@ -773,8 +778,8 @@ private fun PrivateFilesPanel() {
             onPick = { dest ->
                 when (val result = FileOps.move(context, target, dest)) {
                     is FileOps.MoveResult.Moved -> {
-                        Queue.snapshot().tasks.filter { it.fileUri == target.uri }.forEach { t ->
-                            Queue.update(t.id) {
+                        Queues.tasks().filter { it.fileUri == target.uri }.forEach { t ->
+                            Queues.of(t.lane).update(t.id) {
                                 it.copy(fileUri = result.ref.uri, fileName = result.ref.name, sizeBytes = result.ref.sizeBytes)
                             }
                         }

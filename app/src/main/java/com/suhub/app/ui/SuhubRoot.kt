@@ -1,6 +1,7 @@
 package com.suhub.app.ui
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -58,6 +59,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.AppLock
+import com.suhub.app.BackNav
+import com.suhub.app.BrowserQueue
+import com.suhub.app.Lane
+import com.suhub.app.Queues
 import com.suhub.app.NotifPermission
 import com.suhub.app.Playback
 import com.suhub.app.Prefs
@@ -86,20 +91,30 @@ fun SuhubRoot() {
     var themeMode by remember { mutableStateOf(Prefs.themeMode(context)) }
     val locked by AppLock.locked.collectAsState()
     var tabIndex by rememberSaveable { mutableStateOf(0) }
+    var tabHistory by remember { mutableStateOf<List<Int>>(emptyList()) }
     var play by remember { mutableStateOf<PlayRequest?>(null) }
     val nowPlaying by Playback.nowPlaying.collectAsState()
     val queueState by Queue.state.collectAsState()
-    val activeDownloads = queueState.tasks.count { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+    val browserQueueState by BrowserQueue.state.collectAsState()
+    // The badge counts both download systems; each keeps its own queue.
+    val activeDownloads = (queueState.tasks + browserQueueState.tasks)
+        .count { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+    var downloadsLane by rememberSaveable { mutableStateOf(Lane.APP.id) }
     val shared by ShareHandoff.pending.collectAsState()
     val viewUrl by ShareHandoff.view.collectAsState()
+    fun switchTab(next: Int) {
+        if (next == tabIndex) return
+        tabHistory = BackNav.pushTab(tabHistory, tabIndex)
+        tabIndex = next
+    }
     LaunchedEffect(shared) {
-        if (shared != null) tabIndex = 0
+        if (shared != null) switchTab(0)
     }
     LaunchedEffect(viewUrl) {
         val url = viewUrl
         if (url != null) {
             BrowserHandoff.request(url)
-            tabIndex = 2
+            switchTab(2)
             ShareHandoff.clearView()
         }
     }
@@ -116,6 +131,21 @@ fun SuhubRoot() {
         Prefs.reduceMotion(context),
         com.suhub.app.Motion.systemAnimations(context)
     )
+    val rootBackEnabled = !locked && play == null && (tabIndex != 0 || tabHistory.isNotEmpty())
+    BackHandler(enabled = rootBackEnabled) {
+        when (BackNav.decide(false, false, tabIndex, tabHistory)) {
+            BackNav.Action.BACK_TAB -> {
+                val (rest, previous) = BackNav.popTab(tabHistory)
+                tabHistory = rest
+                if (previous != null) tabIndex = previous
+            }
+            BackNav.Action.GO_HOME -> tabIndex = 0
+            else -> Unit
+        }
+    }
+    if (locked) {
+        BackHandler(enabled = true) { }
+    }
     SuhubTheme(mode = themeMode, motion = motionOn) {
         NotificationAsk()
         if (locked) {
@@ -140,7 +170,7 @@ fun SuhubRoot() {
                         }
                         // In the browser tab its own editable toolbar is the only bottom bar.
                         if (tabIndex != 2) {
-                            SuhubBottomBar(tabs = tabs, selected = tabIndex, badgeCount = activeDownloads, onSelect = { tabIndex = it })
+                            SuhubBottomBar(tabs = tabs, selected = tabIndex, badgeCount = activeDownloads, onSelect = { switchTab(it) })
                         }
                     }
                 }
@@ -151,11 +181,11 @@ fun SuhubRoot() {
                     }
                     val openUrl: (String) -> Unit = { url ->
                         BrowserHandoff.request(url)
-                        tabIndex = 2
+                        switchTab(2)
                     }
                     val openTool: (String) -> Unit = { id ->
                         ToolsHandoff.open(id)
-                        tabIndex = 4
+                        switchTab(4)
                     }
                     val playOne: (com.suhub.app.Task) -> Unit = { task ->
                         play = PlayRequest(listOf(task.toPlayerItem()), 0, System.nanoTime())
@@ -163,19 +193,21 @@ fun SuhubRoot() {
                     val render: @Composable (Int) -> Unit = { index ->
                     when (index) {
                         0 -> HomeScreen(
-                            onOpenBrowser = { tabIndex = 2 },
+                            onOpenBrowser = { switchTab(2) },
                             onOpenBrowserUrl = openUrl,
                             onOpenTool = openTool,
                             onPlayFile = playOne
                         )
                         1 -> DownloadsScreen(
                             onPlay = playNow,
-                            onOpenBrowser = { tabIndex = 2 }
+                            onOpenBrowser = { switchTab(2) },
+                            lane = Lane.of(downloadsLane),
+                            onLaneChange = { downloadsLane = it.id }
                         )
-                        2 -> BrowserScreen(browserController) { index -> tabIndex = index }
+                        2 -> BrowserScreen(browserController) { index -> switchTab(index) }
                         3 -> LibraryScreen(
                             onPlay = playNow,
-                            onGoHome = { tabIndex = 0 },
+                            onGoHome = { switchTab(0) },
                             onOpenBrowserUrl = openUrl,
                             onOpenTool = openTool,
                             onPlayFile = playOne
@@ -188,7 +220,7 @@ fun SuhubRoot() {
                             },
                             onOpenBrowser = { url ->
                                 BrowserHandoff.request(url)
-                                tabIndex = 2
+                                switchTab(2)
                             }
                         )
                     }

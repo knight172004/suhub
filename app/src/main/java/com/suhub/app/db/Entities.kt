@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 data class QueueTaskEntity(
     @PrimaryKey val id: String,
     val position: Int,
+    /** Which download system owns the row: the app lane or the browser lane. */
+    val lane: String,
     val url: String,
     val mode: String,
     val formatId: String?,

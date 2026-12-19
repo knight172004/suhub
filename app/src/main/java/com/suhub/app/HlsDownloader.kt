@@ -44,10 +44,10 @@ object HlsDownloader {
         try {
             execute(context, task, tempDir, notify)
         } catch (t: Throwable) {
-            val status = Queue.statusOf(task.id)
+            val status = Queues.of(task.lane).statusOf(task.id)
             if (status != TaskStatus.CANCELLED && status != TaskStatus.PAUSED) {
                 if (Prefs.wifiOnly(context) && !Net.isWifi(context)) {
-                    Queue.update(task.id) {
+                    Queues.of(task.lane).update(task.id) {
                         it.copy(status = TaskStatus.QUEUED, progress = 0f, speed = "", eta = -1L, error = null)
                     }
                     return
@@ -57,7 +57,7 @@ object HlsDownloader {
                     timedOut = t is SocketTimeoutException,
                     hadReferer = task.referer.isNotBlank()
                 )
-                Queue.update(task.id) {
+                Queues.of(task.lane).update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
                 }
             }
@@ -111,11 +111,11 @@ object HlsDownloader {
                 }
             }
         }
-        if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) {
-            Queue.cancel(task.id)
+        if (Queues.of(task.lane).statusOf(task.id) == TaskStatus.CANCELLED) {
+            Queues.of(task.lane).cancel(task.id)
             return
         }
-        if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
+        if (Queues.of(task.lane).statusOf(task.id) == TaskStatus.PAUSED) return
         val inputs = ArrayList<File>()
         inputs.add(videoFile)
         if (audioFile.exists() && audioFile.length() > 0L) inputs.add(audioFile)
@@ -129,8 +129,8 @@ object HlsDownloader {
             muxedOk = mergeWithFfmpeg(context, inputs, merged, task.mode == Mode.AUDIO)
             if (!muxedOk) muxedOk = MediaRemux.toMp4(inputs, merged) && merged.length() > 0L
         }
-        if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
-        if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
+        if (Queues.of(task.lane).statusOf(task.id) == TaskStatus.PAUSED) return
+        if (Queues.of(task.lane).statusOf(task.id) == TaskStatus.CANCELLED) return
         val output = if (muxedOk && merged.length() > 0L) merged else videoFile
         val requested = task.fileName.ifBlank { task.title.ifBlank { "video" } + "." + wantedExt }
         val name = if (muxedOk) withExtension(requested, wantedExt) else withExtension(requested, "ts")
@@ -149,11 +149,11 @@ object HlsDownloader {
             task.title.ifBlank { saved.name }
         }
         val finishedAt = System.currentTimeMillis()
-        val existingFiles = Queue.snapshot().tasks
+        val existingFiles = Queues.of(task.lane).snapshot().tasks
             .filter { it.id != task.id && it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
             .map { FileEntry(it.fileUri.orEmpty(), it.fileName, it.sizeBytes) }
         val duplicateOf = FileDuplicates.duplicateName(saved.name, saved.size, saved.uri, existingFiles)
-        Queue.update(task.id) {
+        Queues.of(task.lane).update(task.id) {
             it.copy(
                 status = TaskStatus.DONE,
                 progress = 1f,
@@ -169,7 +169,7 @@ object HlsDownloader {
                 finishedAt = finishedAt
             )
         }
-        Queue.snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(context, it) }
+        Queues.of(task.lane).snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(context, it) }
         notify(title, 100, "")
     }
 
@@ -232,7 +232,7 @@ object HlsDownloader {
                 }
             } catch (t: Throwable) {
                 last = t
-                val status = Queue.statusOf(task.id)
+                val status = Queues.of(task.lane).statusOf(task.id)
                 if (status == TaskStatus.CANCELLED || status == TaskStatus.PAUSED) throw t
                 if (attempt >= MAX_ATTEMPTS) throw t
                 delay(RETRY_DELAY_MS * attempt)
@@ -259,7 +259,7 @@ object HlsDownloader {
         }
         if (startDone >= total && outFile.exists() && outFile.length() > 0L) {
             val pct = basePercent + spanPercent
-            Queue.update(task.id, save = false) { it.copy(progress = (pct / 100f).coerceIn(0f, 1f)) }
+            Queues.of(task.lane).update(task.id, save = false) { it.copy(progress = (pct / 100f).coerceIn(0f, 1f)) }
             notify(task.title, pct, "")
             return
         }
@@ -280,7 +280,7 @@ object HlsDownloader {
             }
             for ((index, segment) in playlist.segments.withIndex()) {
                 if (index < startDone) continue
-                val status = Queue.statusOf(task.id)
+                val status = Queues.of(task.lane).statusOf(task.id)
                 if (status == TaskStatus.CANCELLED) throw IOException("Cancelled")
                 if (status == TaskStatus.PAUSED) throw IOException("Paused")
                 val raw = fetchWithRetry(task, segment.uri, segment.byteRange.takeIf { it.isNotBlank() })
@@ -304,7 +304,7 @@ object HlsDownloader {
                 val pct = basePercent + (spanPercent * done / total)
                 val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
                 val speed = Transfer.rate(downloaded * 1000L / elapsed)
-                Queue.update(task.id, save = false) {
+                Queues.of(task.lane).update(task.id, save = false) {
                     it.copy(progress = (pct / 100f).coerceIn(0f, 1f), speed = speed)
                 }
                 notify(task.title, pct, speed)
@@ -326,12 +326,12 @@ object HlsDownloader {
         spanPercent: Int
     ) {
         val bytes = fetchWithRetry(task, url, range)
-        val status = Queue.statusOf(task.id)
+        val status = Queues.of(task.lane).statusOf(task.id)
         if (status == TaskStatus.PAUSED) throw IOException("Paused")
         if (status == TaskStatus.CANCELLED) throw IOException("Cancelled")
         outFile.writeBytes(bytes)
         val pct = basePercent + spanPercent
-        Queue.update(task.id, save = false) { it.copy(progress = (pct / 100f).coerceIn(0f, 1f)) }
+        Queues.of(task.lane).update(task.id, save = false) { it.copy(progress = (pct / 100f).coerceIn(0f, 1f)) }
         notify(task.title, pct, "")
     }
 
@@ -342,7 +342,7 @@ object HlsDownloader {
             try {
                 return fetchBytes(task, url, range)
             } catch (t: Throwable) {
-                val status = Queue.statusOf(task.id)
+                val status = Queues.of(task.lane).statusOf(task.id)
                 if (status == TaskStatus.CANCELLED || status == TaskStatus.PAUSED) throw t
                 if (attempt >= MAX_ATTEMPTS) throw t
                 delay(RETRY_DELAY_MS * attempt)
@@ -359,7 +359,7 @@ object HlsDownloader {
             conn.inputStream.use { input ->
                 val buf = ByteArray(BUFFER)
                 while (true) {
-                    val status = Queue.statusOf(task.id)
+                    val status = Queues.of(task.lane).statusOf(task.id)
                     if (status == TaskStatus.CANCELLED) throw IOException("Cancelled")
                     if (status == TaskStatus.PAUSED) throw IOException("Paused")
                     val n = input.read(buf)

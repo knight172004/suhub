@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -45,6 +46,9 @@ fun FormatSheet(
     onPickFormat: (FormatOption, Mode) -> Unit,
     onAudioContainer: (String) -> Unit,
     onSubtitleLangs: (Set<String>) -> Unit,
+    formatError: String? = null,
+    formatsLoading: Boolean = false,
+    onRetry: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -72,7 +76,20 @@ fun FormatSheet(
                 Spacer(Modifier.height(Tokens.Space8.dp))
                 Text("Video", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(Tokens.Space8.dp))
-                if (videos.isEmpty()) {
+                if (formatsLoading) {
+                    Text("Loading formats…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (videos.isEmpty() && !formatError.isNullOrBlank()) {
+                    Text("Could not load the formats", color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(Tokens.Space4.dp))
+                    Text(formatError ?: "", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    if (onRetry != null) {
+                        Spacer(Modifier.height(Tokens.Space8.dp))
+                        OutlinedButton(
+                            onClick = onRetry,
+                            modifier = Modifier.height(Tokens.Button.dp)
+                        ) { Text("Retry") }
+                    }
+                } else if (videos.isEmpty()) {
                     Text("No video formats", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     videos.forEach { option ->
@@ -100,7 +117,11 @@ fun FormatSheet(
                     }
                 }
                 Spacer(Modifier.height(Tokens.Space4.dp))
-                if (audios.isEmpty()) {
+                if (formatsLoading) {
+                    // Formats are on their way; the video section above shows the loading line.
+                } else if (audios.isEmpty() && !formatError.isNullOrBlank()) {
+                    // The actual engine error and Retry sit in the video section above.
+                } else if (audios.isEmpty()) {
                     Text("No audio-only formats, the best audio is used", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     audios.forEach { option ->

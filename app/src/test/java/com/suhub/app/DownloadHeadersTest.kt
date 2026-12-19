@@ -99,4 +99,91 @@ class DownloadHeadersTest {
         val args = DownloadHeaders.ytdlpArgs(task)
         assertTrue(args.contains("--add-header" to "Cookie: sid=abc"))
     }
+
+    @Test
+    fun commandArgsKeepBooleanFlagsValueLessSoNoTrueReachesTheUrl() {
+        val task = Task(
+            id = "t5",
+            url = "https://cdn.site.test/movie/master.m3u8",
+            mode = Mode.VIDEO,
+            referer = "https://www.site.test/watch/1",
+            userAgent = "SuhubAgent/1"
+        )
+        val target = DownloadHeaders.Target(task.url, page = false)
+        val options = DownloadHeaders.commandArgs(
+            task = task,
+            target = target,
+            cookieFile = "",
+            fragments = 6,
+            speedLimitKbps = 1024,
+            stream = true,
+            ffmpegReady = false
+        )
+        val hlsFlags = options.filter { it.first.startsWith("--hls-prefer") }
+        assertEquals(1, hlsFlags.size)
+        assertEquals("--hls-prefer-native", hlsFlags[0].first)
+        assertTrue(hlsFlags[0].second == null)
+        assertTrue(options.none { it.second == "true" || it.second == "false" })
+        // What yt-dlp sees: the URL first, then each flag alone and each valued option as a pair.
+        val tokens = ArrayList<String>()
+        tokens.add(target.url)
+        for ((key, value) in options) {
+            tokens.add(key)
+            if (value != null) tokens.add(value)
+        }
+        assertEquals(target.url, tokens.first())
+        assertFalse(tokens.contains("true"))
+        assertTrue(tokens.contains("--hls-prefer-native"))
+        assertTrue(tokens.contains("--retries"))
+        assertTrue(tokens.contains("3"))
+    }
+
+    @Test
+    fun ffmpegPreferenceIsAlsoAValueLessFlag() {
+        val task = Task(id = "t6", url = "https://cdn.site.test/live.m3u8", mode = Mode.VIDEO)
+        val options = DownloadHeaders.commandArgs(
+            task = task,
+            target = DownloadHeaders.Target(task.url, page = false),
+            cookieFile = "",
+            fragments = 1,
+            speedLimitKbps = 0,
+            stream = true,
+            ffmpegReady = true
+        )
+        assertTrue(options.contains("--hls-prefer-ffmpeg" to null))
+        assertTrue(options.none { it.second == "true" })
+        assertFalse(options.any { it.first == "--concurrent-fragments" })
+    }
+
+    @Test
+    fun pageFirstDownloadPassesThePageUrlThenTheMediaUrl() {
+        val task = Task(
+            id = "t7",
+            url = "https://cdn.site.test/movie/master.m3u8",
+            mode = Mode.VIDEO,
+            referer = "https://www.site.test/watch/1"
+        )
+        val targets = DownloadHeaders.engineTargets(task)
+        assertEquals(2, targets.size)
+        assertEquals(DownloadHeaders.Target("https://www.site.test/watch/1", page = true), targets[0])
+        assertEquals(DownloadHeaders.Target("https://cdn.site.test/movie/master.m3u8", page = false), targets[1])
+    }
+
+    @Test
+    fun chosenFormatOrNoPageSkipsThePageFirstAttempt() {
+        val chosen = Task(
+            id = "t8",
+            url = "https://cdn.site.test/movie/master.m3u8",
+            mode = Mode.VIDEO,
+            formatId = "137+140",
+            referer = "https://www.site.test/watch/1"
+        )
+        val targets = DownloadHeaders.engineTargets(chosen)
+        assertEquals(1, targets.size)
+        assertEquals(chosen.url, targets[0].url)
+        assertFalse(targets[0].page)
+        val noPage = Task(id = "t9", url = "https://www.site.test/video/1", mode = Mode.VIDEO)
+        val plain = DownloadHeaders.engineTargets(noPage)
+        assertEquals(listOf(DownloadHeaders.Target(noPage.url, page = false)), plain)
+    }
 }

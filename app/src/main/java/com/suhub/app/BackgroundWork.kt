@@ -78,10 +78,11 @@ class ScheduledStartWorker(appContext: Context, params: WorkerParameters) : Coro
     override suspend fun doWork(): Result {
         val app = applicationContext
         try {
-            Queue.init(app)
-            val statuses = Queue.snapshot().tasks.map { it.status }
+            Queues.initAll(app)
+            val statuses = Queues.tasks().map { it.status }
             if (BootDecision.scheduledStart(Prefs.scheduleEnabled(app), statuses)) {
                 if (Queue.isPaused()) Queue.setPaused(false)
+                if (BrowserQueue.isPaused()) BrowserQueue.setPaused(false)
                 try {
                     val notice = BootNotices.notification(app, "Scheduled downloads", "Starting the queue")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

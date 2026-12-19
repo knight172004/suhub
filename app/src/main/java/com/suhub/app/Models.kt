@@ -2,6 +2,21 @@ package com.suhub.app
 
 enum class Mode { VIDEO, AUDIO }
 
+/**
+ * Which download system a task belongs to. The browser has its own lane: its own queue, its own
+ * list and its own state, run by the Suhub engine; the app lane is yt-dlp for Home and pasted
+ * links. The two lanes never share a queue and never move a task between them, and both save
+ * finished files into the same library.
+ */
+enum class Lane(val id: String, val parallel: Int) {
+    APP("app", 2),
+    BROWSER("browser", 2);
+
+    companion object {
+        fun of(id: String?): Lane = if (id == BROWSER.id) BROWSER else APP
+    }
+}
+
 enum class TaskStatus { QUEUED, RUNNING, PAUSED, DONE, FAILED, CANCELLED }
 
 /** One download in the central queue. */
@@ -9,6 +24,8 @@ data class Task(
     val id: String,
     val url: String,
     val mode: Mode,
+    /** The download system this task lives in: the app lane or the browser lane. */
+    val lane: Lane = Lane.APP,
     val formatId: String? = null,
     val title: String = "",
     val playlistIndex: Int = 0,

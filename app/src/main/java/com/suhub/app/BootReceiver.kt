@@ -22,10 +22,10 @@ class BootReceiver : BroadcastReceiver() {
 
     private fun onBoot(app: Context) {
         try {
-            Queue.init(app)
+            Queues.initAll(app)
             ScheduleWork.armCleanup(app)
             ScheduleWork.armAdLists(app)
-            val statuses = Queue.snapshot().tasks.map { it.status }
+            val statuses = Queues.tasks().map { it.status }
             // Starting a data-sync foreground service from boot is blocked on Android 15+, and on
             // 12+ needs the battery exemption: without both, leave a notice instead.
             val canStart = Build.VERSION.SDK_INT < 35 &&
@@ -35,6 +35,7 @@ class BootReceiver : BroadcastReceiver() {
             if (plan.rearmSchedule) ScheduleWork.arm(app)
             if (plan.startNow) {
                 if (Queue.isPaused()) Queue.setPaused(false)
+                if (BrowserQueue.isPaused()) BrowserQueue.setPaused(false)
                 try {
                     DownloadService.start(app)
                 } catch (t: Throwable) {

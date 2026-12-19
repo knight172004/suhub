@@ -77,7 +77,6 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var chosen by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var customName by remember { mutableStateOf("") }
-    var engineChoice by remember { mutableStateOf(Prefs.browserEngine(context)) }
     var note by remember { mutableStateOf<String?>(null) }
     var folderLabel by remember { mutableStateOf(Files.downloadFolderLabel(context)) }
 
@@ -177,31 +176,13 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                     )
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Engine · " + MediaDetector.engineStatus(siteList.size, siteHost),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                listOf("auto" to "Auto", "ytdlp" to "yt-dlp", "suhub" to "Suhub engine").forEach { (id, label) ->
-                    FilterChip(
-                        selected = engineChoice == id,
-                        onClick = {
-                            engineChoice = id
-                            Prefs.setBrowserEngine(context, id)
-                        },
-                        label = { Text(label) }
-                    )
-                }
-            }
+            Text(
+                text = "Engine · " + MediaDetector.engineStatus(siteList.size, siteHost),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
                     selected = if (allSelected) selected - visibleIds else selected + visibleIds
@@ -313,13 +294,15 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                                 context.applicationContext,
                                 ordered,
                                 chosen,
-                                customName,
-                                engineChoice
+                                customName
                             )
                             note = buildString {
                                 append("Added " + outcome.added)
                                 if (outcome.skipped > 0) append(", duplicates " + outcome.skipped)
-                                if (outcome.refused > 0) append(", refused " + outcome.refused)
+                                if (outcome.refused > 0) {
+                                    append(", refused " + outcome.refused)
+                                    if (outcome.refusedReason.isNotBlank()) append(": " + outcome.refusedReason)
+                                }
                             }
                             selected = emptySet()
                         }
@@ -338,13 +321,15 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                                 context.applicationContext,
                                 all,
                                 chosen,
-                                customName,
-                                engineChoice
+                                customName
                             )
                             note = buildString {
                                 append("Added " + outcome.added)
                                 if (outcome.skipped > 0) append(", duplicates " + outcome.skipped)
-                                if (outcome.refused > 0) append(", refused " + outcome.refused)
+                                if (outcome.refused > 0) {
+                                    append(", refused " + outcome.refused)
+                                    if (outcome.refusedReason.isNotBlank()) append(": " + outcome.refusedReason)
+                                }
                             }
                             selected = emptySet()
                         }

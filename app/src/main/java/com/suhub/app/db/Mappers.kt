@@ -1,6 +1,7 @@
 package com.suhub.app.db
 
 import com.suhub.app.HistoryStore
+import com.suhub.app.Lane
 import com.suhub.app.Mode
 import com.suhub.app.Playlist
 import com.suhub.app.Task
@@ -26,6 +27,7 @@ fun keyHash(value: String): String {
 fun Task.toEntity(position: Int): QueueTaskEntity = QueueTaskEntity(
     id = id,
     position = position,
+    lane = lane.id,
     url = sealField(url),
     mode = mode.name,
     formatId = formatId,
@@ -74,6 +76,7 @@ fun QueueTaskEntity.toTask(): Task? {
         id = id,
         url = plainUrl,
         mode = safeMode,
+        lane = Lane.of(lane),
         formatId = formatId.cleanNull(),
         title = openField(title),
         playlistIndex = playlistIndex,

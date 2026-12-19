@@ -2,6 +2,7 @@ package com.suhub.app.db
 
 import androidx.room.withTransaction
 import com.suhub.app.HistoryStore
+import com.suhub.app.Lane
 import com.suhub.app.Playlist
 import com.suhub.app.QueueState
 import com.suhub.app.Task
@@ -14,23 +15,29 @@ import com.suhub.app.browser.HistoryEntry
 import com.suhub.app.browser.SessionTab
 import java.util.Locale
 
-/** The queue's rows plus the paused flag; the queue itself stays the one state holder in memory. */
+/**
+ * One lane's queue rows plus its paused flag; the queues themselves stay the state holders in
+ * memory. The app lane and the browser lane keep their rows apart and never touch each other.
+ */
 class QueueRepository(private val db: SuhubDatabase) {
-    suspend fun load(): QueueState {
-        val paused = db.kvDao().get(SuhubDb.KEY_PAUSED) == "1"
-        val tasks = db.queueDao().all().mapNotNull { it.toTask() }
+    suspend fun load(lane: Lane = Lane.APP): QueueState {
+        val paused = db.kvDao().get(pausedKey(lane)) == "1"
+        val tasks = db.queueDao().all(lane.id).mapNotNull { it.toTask() }
         return QueueState(tasks = tasks, paused = paused)
     }
 
-    suspend fun save(state: QueueState) {
+    suspend fun save(state: QueueState, lane: Lane = Lane.APP) {
         db.withTransaction {
-            db.queueDao().clear()
+            db.queueDao().clear(lane.id)
             if (state.tasks.isNotEmpty()) {
                 db.queueDao().insertAll(state.tasks.mapIndexed { index, task -> task.toEntity(index) })
             }
-            db.kvDao().put(KvEntity(key = SuhubDb.KEY_PAUSED, value = if (state.paused) "1" else "0"))
+            db.kvDao().put(KvEntity(key = pausedKey(lane), value = if (state.paused) "1" else "0"))
         }
     }
+
+    private fun pausedKey(lane: Lane): String =
+        if (lane == Lane.BROWSER) SuhubDb.KEY_PAUSED_BROWSER else SuhubDb.KEY_PAUSED
 }
 
 /** Completed downloads, newest last by insertion order, as before. */

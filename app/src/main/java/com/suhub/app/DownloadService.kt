@@ -14,10 +14,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import com.suhub.app.browser.BrowserUrl
 import com.suhub.app.browser.CookieExport
 import com.suhub.app.browser.HeaderScope
-import com.suhub.app.browser.MediaClassifier
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
@@ -38,8 +36,10 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Runs downloads in the background with two lanes, a persistent notification, pause/resume of
- * the queue, cancel and retry. Temp files live in filesDir/downloads/<task id> and are removed
+ * Runs downloads for both download systems in the background: the app lane (yt-dlp) and the
+ * browser lane (the Suhub engine) each claim only their own rows, with their own pause flag and
+ * their own concurrency, over one persistent notification. Pause, resume, cancel and retry are
+ * per row; finished files of both lanes land in the same library. Temp files live in filesDir/downloads/<task id> and are removed
  * after every finished, failed or cancelled download; the finished file is copied into
  * Movies/Suhub or Music/Suhub.
  */
@@ -81,7 +81,7 @@ class DownloadService : Service() {
                     } catch (_: Throwable) {
                     }
                 }
-                Queue.cancel(id)
+                laneQueueOf(id).cancel(id)
                 running.remove(id)
                 try {
                     File(Files.tempRoot(this), id).deleteRecursively()
@@ -95,7 +95,7 @@ class DownloadService : Service() {
         if (action == ACTION_PAUSE) {
             val id = intent.getStringExtra(EXTRA_ID)
             if (id != null) {
-                Queue.pause(id)
+                laneQueueOf(id).pause(id)
                 if (running.contains(id)) {
                     try {
                         YoutubeDL.getInstance().destroyProcessById(id)
@@ -128,32 +128,29 @@ class DownloadService : Service() {
     }
 
     private suspend fun runLoop() {
-        Queue.init(applicationContext)
-        if (!awaitEngine()) {
-            ErrorLog.record(this, "engine", "engine not ready")
-            failQueued("Engine not ready")
-            return
-        }
+        Queues.initAll(applicationContext)
         try {
             coroutineScope {
-                repeat(Queue.PARALLEL) { launch { worker() } }
+                for (lane in Queues.all()) {
+                    repeat(lane.parallel) { launch { worker(lane) } }
+                }
             }
         } finally {
             finishUp()
         }
     }
 
-    private suspend fun worker() {
+    private suspend fun worker(queue: LaneQueue) {
         while (true) {
-            if (Queue.isPaused()) break
-            val queued = Queue.snapshot().tasks.count { it.status == TaskStatus.QUEUED }
+            if (queue.isPaused()) break
+            val queued = queue.snapshot().tasks.count { it.status == TaskStatus.QUEUED }
             if (queued == 0) break
             if (WifiRule.shouldWait(Prefs.wifiOnly(this), Net.isWifi(this) || Net.isVpnOrUnknown(this), queued)) {
                 notifyWaitingForWifi()
-                if (!awaitWifiOrPause()) break
+                if (!awaitWifiOrPause(queue)) break
                 continue
             }
-            val task = Queue.claimNext() ?: break
+            val task = queue.claimNext() ?: break
             running.add(task.id)
             try {
                 downloadOne(task)
@@ -163,16 +160,22 @@ class DownloadService : Service() {
         }
     }
 
+    /** The lane queue that owns a row, looked up across both download systems. */
+    private fun laneQueueOf(id: String): LaneQueue {
+        val browser = BrowserQueue.statusOf(id)
+        return if (browser != null) BrowserQueue else Queue
+    }
+
     /**
      * Waits for a Wi-Fi link through a network callback, with no polling: the first Wi-Fi
      * callback resumes the worker once, and pausing the queue ends the wait.
      */
-    private suspend fun awaitWifiOrPause(): Boolean = coroutineScope {
+    private suspend fun awaitWifiOrPause(queue: LaneQueue): Boolean = coroutineScope {
         // With a VPN up the active network has no Wi-Fi transport, so the Wi-Fi-only gate must
         // not hold the queue: a VPN link is treated as connected rather than waiting forever.
         if (Net.isVpnOrUnknown(applicationContext)) return@coroutineScope true
         val wifi = async { Net.awaitWifi(applicationContext) }
-        val paused = async { Queue.state.first { it.paused } }
+        val paused = async { queue.state.first { it.paused } }
         try {
             select<Boolean> {
                 wifi.onAwait { it }
@@ -215,16 +218,6 @@ class DownloadService : Service() {
         return Engine.state.value is EngineState.Ready
     }
 
-    private fun failQueued(message: String) {
-        Queue.snapshot().tasks
-            .filter { it.status == TaskStatus.QUEUED }
-            .forEach { task ->
-                Queue.update(task.id) {
-                    it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
-                }
-            }
-    }
-
     private fun refreshTask(original: Task): Task {
         val session = try {
             com.suhub.app.browser.MediaDetector.refreshSessionFor(
@@ -260,7 +253,7 @@ class DownloadService : Service() {
             updated = updated.copy(cookie = "", cookieHost = "")
         }
         if (updated != original) {
-            Queue.update(original.id) {
+            Queues.of(original.lane).update(original.id) {
                 it.copy(
                     url = updated.url,
                     cookie = updated.cookie,
@@ -274,49 +267,25 @@ class DownloadService : Service() {
         return updated
     }
 
-    private class EngineAttempt(val url: String, val page: Boolean)
-
-    /** The source page first through the site's own extractor, then the media link itself. */
-    private fun engineAttempts(task: Task): List<EngineAttempt> {
-        val attempts = ArrayList<EngineAttempt>()
-        val page = task.referer.trim()
-        val chosenFormat = RouteCodec.ytdlpFormat(task.formatId)
-        if (chosenFormat == null && page.isNotEmpty() && BrowserUrl.isHttp(page) &&
-            !MediaClassifier.isDirectFile(page, null)
-        ) {
-            attempts.add(EngineAttempt(page, true))
-        }
-        attempts.add(EngineAttempt(task.url, false))
-        return attempts
-    }
-
     private suspend fun runYtdlp(
         task: Task,
-        attempt: EngineAttempt,
+        attempt: DownloadHeaders.Target,
         tempDir: File,
         cookieFile: String,
         callback: (Float, Long, String) -> Unit
     ): Boolean {
         val request = YoutubeDLRequest(attempt.url)
-        request.addOption("--no-mtime")
-        request.addOption("--no-playlist")
-        request.addOption("--retries", "3")
-        request.addOption("--fragment-retries", "3")
-        request.addOption("--socket-timeout", "30")
-        val fragments = Prefs.fragments(this)
-        if (fragments > 1) request.addOption("--concurrent-fragments", fragments.toString())
-        SpeedLimit.ytdlpArg(Prefs.speedLimitKbps(this))?.let { request.addOption("--limit-rate", it) }
-        val args = if (attempt.page) {
-            DownloadHeaders.pageArgs(task, attempt.url, cookieFile)
-        } else {
-            DownloadHeaders.ytdlpArgsFor(task, attempt.url)
-        }
-        for ((option, value) in args) {
-            request.addOption(option, value)
-        }
-        if (FormatSelect.isStream(attempt.url)) {
-            val (option, value) = FormatSelect.hlsPreferArg(Engine.isFfmpegReady)
-            request.addOption(option, value)
+        val options = DownloadHeaders.commandArgs(
+            task = task,
+            target = attempt,
+            cookieFile = cookieFile,
+            fragments = Prefs.fragments(this),
+            speedLimitKbps = Prefs.speedLimitKbps(this),
+            stream = FormatSelect.isStream(attempt.url),
+            ffmpegReady = Engine.isFfmpegReady
+        )
+        for ((option, value) in options) {
+            if (value == null) request.addOption(option) else request.addOption(option, value)
         }
 
         val templateQuality = task.quality.ifBlank {
@@ -381,6 +350,7 @@ class DownloadService : Service() {
 
     private suspend fun downloadOne(incoming: Task) {
         var task = refreshTask(incoming)
+        val q = Queues.of(task.lane)
         val tempDir = File(Files.tempRoot(this), task.id)
         val jarName = "task-" + task.id + ".cookies.txt"
         var cookieFile = ""
@@ -392,13 +362,13 @@ class DownloadService : Service() {
             val free = Files.freeBytes(this)
             val need = if (task.sizeBytes > 0L) task.sizeBytes + task.sizeBytes / 10 else 20L * 1024 * 1024
             if (free < need) {
-                Queue.update(task.id) {
+                q.update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = "Not enough storage space")
                 }
                 return
             }
 
-            Queue.update(task.id) {
+            q.update(task.id) {
                 it.copy(
                     status = TaskStatus.RUNNING,
                     progress = if (hadTemp) it.progress else 0f,
@@ -416,42 +386,54 @@ class DownloadService : Service() {
                 return
             }
 
-            if (RouteCodec.isAuto(task.formatId)) {
-                val inner = RouteCodec.inner(task.formatId)
-                val suhubTask = task.copy(formatId = if (inner.isNotBlank()) inner else RouteCodec.hls())
-                try {
-                    if (RouteCodec.isDirect(suhubTask.formatId)) {
-                        DirectDownloader.download(this, suhubTask, tempDir, connections) { title, percent, speed ->
-                            notifyProgress(title, percent, speed)
-                        }
-                    } else {
-                        HlsDownloader.execute(this, suhubTask, tempDir) { title, percent, speed ->
-                            notifyProgress(title, percent, speed)
-                        }
-                    }
-                    return
-                } catch (t: Throwable) {
-                    val status = Queue.statusOf(task.id)
-                    if (status == TaskStatus.CANCELLED || status == TaskStatus.PAUSED) return
-                    if (Prefs.wifiOnly(this) && !Net.isWifi(this) && !Net.isVpnOrUnknown(this)) throw t
-                    ErrorLog.record(this, "suhub-auto", t)
-                    task = task.copy(formatId = RouteCodec.ytdlp(if (task.mode == Mode.AUDIO) FormatSelect.AUDIO else FormatSelect.VIDEO))
+            // Legacy auto tags unwrap onto their Suhub route only; a browser task never reaches yt-dlp.
+            val route = RouteCodec.route(task.formatId)
+            if (route == RouteCodec.Route.HLS || route == RouteCodec.Route.PAIR ||
+                route == RouteCodec.Route.DASH || route == RouteCodec.Route.DIRECT
+            ) {
+                val normalized = RouteCodec.normalized(task.formatId)
+                if (normalized != null && normalized != task.formatId) {
+                    task = task.copy(formatId = normalized)
+                    q.update(task.id) { it.copy(formatId = normalized) }
                 }
-            } else if (RouteCodec.isSuhub(task.formatId)) {
-                if (RouteCodec.isDirect(task.formatId)) {
-                    DirectDownloader.download(this, task, tempDir, connections) { title, percent, speed ->
-                        notifyProgress(title, percent, speed)
-                    }
-                } else {
+            }
+            when (route) {
+                RouteCodec.Route.HLS, RouteCodec.Route.PAIR, RouteCodec.Route.DASH -> {
                     HlsDownloader.download(this, task, tempDir) { title, percent, speed ->
                         notifyProgress(title, percent, speed)
                     }
+                    return
+                }
+                RouteCodec.Route.DIRECT -> {
+                    DirectDownloader.download(this, task, tempDir, connections) { title, percent, speed ->
+                        notifyProgress(title, percent, speed)
+                    }
+                    return
+                }
+                RouteCodec.Route.UNSUPPORTED -> {
+                    q.update(task.id) {
+                        it.copy(
+                            status = TaskStatus.FAILED,
+                            speed = "",
+                            eta = -1L,
+                            error = "Not supported by the Suhub engine"
+                        )
+                    }
+                    return
+                }
+                RouteCodec.Route.YTDLP -> Unit
+            }
+
+            if (!awaitEngine()) {
+                ErrorLog.record(this, "engine", "engine not ready")
+                q.update(task.id) {
+                    it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = "Engine not ready")
                 }
                 return
             }
 
             if (task.mode == Mode.AUDIO && !Engine.isFfmpegReady) {
-                Queue.update(task.id) {
+                q.update(task.id) {
                     it.copy(
                         status = TaskStatus.FAILED,
                         speed = "",
@@ -474,7 +456,7 @@ class DownloadService : Service() {
                 val now = System.currentTimeMillis()
                 if (now - lastEmitAt > 140L) {
                     lastEmitAt = now
-                    val current = Queue.snapshot().tasks.firstOrNull { it.id == task.id }
+                    val current = q.snapshot().tasks.firstOrNull { it.id == task.id }
                     val previous = current?.speedSamples ?: emptyList()
                     val bps = Transfer.bpsFromLabel(parsed)
                     val samples = if (bps > 0L) Transfer.pushSample(previous, bps) else previous
@@ -488,7 +470,7 @@ class DownloadService : Service() {
                         -1L
                     }
                     val finalEta = if (computedEta >= 0L) computedEta else eta
-                    Queue.update(task.id, save = false) { item ->
+                    q.update(task.id, save = false) { item ->
                         item.copy(progress = fraction, eta = finalEta, speed = label, speedSamples = samples)
                     }
                     notifyProgress(task.title, (fraction * 100).toInt(), label)
@@ -498,8 +480,8 @@ class DownloadService : Service() {
             var sidecarSubs = false
             var lastFailure: Throwable? = null
             var finished = false
-            for (attempt in engineAttempts(task)) {
-                val preStatus = Queue.statusOf(task.id)
+            for (attempt in DownloadHeaders.engineTargets(task)) {
+                val preStatus = q.statusOf(task.id)
                 if (preStatus == TaskStatus.CANCELLED || preStatus == TaskStatus.PAUSED) return
                 try {
                     sidecarSubs = runYtdlp(task, attempt, tempDir, cookieFile, callback)
@@ -508,8 +490,8 @@ class DownloadService : Service() {
                 } catch (canceled: YoutubeDL.CanceledException) {
                     throw canceled
                 } catch (t: Throwable) {
-                    if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
-                    if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
+                    if (q.statusOf(task.id) == TaskStatus.PAUSED) return
+                    if (q.statusOf(task.id) == TaskStatus.CANCELLED) return
                     lastFailure = t
                     try {
                         tempDir.listFiles()?.forEach { it.deleteRecursively() }
@@ -518,8 +500,8 @@ class DownloadService : Service() {
                 }
             }
             if (!finished) throw lastFailure ?: IOException("Download failed")
-            if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
-            if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
+            if (q.statusOf(task.id) == TaskStatus.PAUSED) return
+            if (q.statusOf(task.id) == TaskStatus.CANCELLED) return
 
             val output = pickOutput(tempDir) ?: throw IOException("No output file was produced")
             val expected = Checksum.decode(task.sourceHash)
@@ -528,7 +510,7 @@ class DownloadService : Service() {
                 val actual = Checksum.fileHex(output, expected.algo)
                 if (actual != null) {
                     if (!Checksum.matches(expected, actual)) {
-                        Queue.update(task.id) {
+                        q.update(task.id) {
                             it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = Checksum.MISMATCH)
                         }
                         return
@@ -547,11 +529,11 @@ class DownloadService : Service() {
             }
             val title = output.nameWithoutExtension.ifBlank { task.title }
             val finishedAt = System.currentTimeMillis()
-            val existingFiles = Queue.snapshot().tasks
+            val existingFiles = q.snapshot().tasks
                 .filter { it.id != task.id && it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
                 .map { FileEntry(it.fileUri.orEmpty(), it.fileName, it.sizeBytes) }
             val duplicateOf = FileDuplicates.duplicateName(saved.name, saved.size, saved.uri, existingFiles)
-            Queue.update(task.id) {
+            q.update(task.id) {
                 it.copy(
                     status = TaskStatus.DONE,
                     progress = 1f,
@@ -567,17 +549,17 @@ class DownloadService : Service() {
                     finishedAt = finishedAt
                 )
             }
-            Queue.snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(this, it) }
+            q.snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(this, it) }
             notifyProgress(title, 100, "")
         } catch (canceled: YoutubeDL.CanceledException) {
-            if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
-            Queue.cancel(task.id)
+            if (q.statusOf(task.id) == TaskStatus.PAUSED) return
+            q.cancel(task.id)
         } catch (t: Throwable) {
-            val status = Queue.statusOf(task.id)
+            val status = q.statusOf(task.id)
             if (status != TaskStatus.CANCELLED && status != TaskStatus.PAUSED) {
                 ErrorLog.record(this, "download", t)
                 if (Prefs.wifiOnly(this) && !Net.isWifi(this) && !Net.isVpnOrUnknown(this)) {
-                    Queue.update(task.id) {
+                    q.update(task.id) {
                         it.copy(status = TaskStatus.QUEUED, progress = 0f, speed = "", eta = -1L, error = null)
                     }
                     return
@@ -587,12 +569,12 @@ class DownloadService : Service() {
                 } else {
                     DownloadErrors.message(t.message, hadReferer = task.referer.isNotBlank())
                 }
-                Queue.update(task.id) {
+                q.update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
                 }
             }
         } finally {
-            val paused = Queue.statusOf(task.id) == TaskStatus.PAUSED
+            val paused = q.statusOf(task.id) == TaskStatus.PAUSED
             if (!paused) {
                 try {
                     tempDir.deleteRecursively()
@@ -725,7 +707,8 @@ class DownloadService : Service() {
         }
 
         fun cancel(context: Context, id: String) {
-            Queue.cancel(id)
+            val queue = if (BrowserQueue.statusOf(id) != null) BrowserQueue else Queue
+            queue.cancel(id)
             val intent = Intent(context, DownloadService::class.java)
                 .setAction(ACTION_CANCEL)
                 .putExtra(EXTRA_ID, id)
@@ -737,9 +720,10 @@ class DownloadService : Service() {
 
         /** Pauses one download, keeping its temp files and the Suhub segment checkpoint. */
         fun pause(context: Context, id: String) {
-            val status = Queue.statusOf(id) ?: return
+            val queue = if (BrowserQueue.statusOf(id) != null) BrowserQueue else Queue
+            val status = queue.statusOf(id) ?: return
             if (status != TaskStatus.QUEUED && status != TaskStatus.RUNNING) return
-            Queue.pause(id)
+            queue.pause(id)
             if (status == TaskStatus.RUNNING) {
                 val intent = Intent(context, DownloadService::class.java)
                     .setAction(ACTION_PAUSE)

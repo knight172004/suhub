@@ -2,15 +2,16 @@ package com.suhub.app.browser
 
 import android.content.Context
 import android.webkit.CookieManager
+import com.suhub.app.BrowserQueue
 import com.suhub.app.DownloadPlanner
 import com.suhub.app.DownloadService
 import com.suhub.app.Duplicates
 import com.suhub.app.PlanKind
 import com.suhub.app.Files
+import com.suhub.app.Lane
 import com.suhub.app.Mode
 import com.suhub.app.Prefs
 import com.suhub.app.PreviewReader
-import com.suhub.app.Queue
 import com.suhub.app.Task
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,7 +69,12 @@ data class RequestRecord(
     val time: Long
 )
 
-data class QueueOutcome(val added: Int, val skipped: Int, val refused: Int)
+data class QueueOutcome(
+    val added: Int = 0,
+    val skipped: Int = 0,
+    val refused: Int = 0,
+    val refusedReason: String = ""
+)
 
 /** Per-site media detection store feeding the media panel, network inspection and the one central queue. */
 object MediaDetector {
@@ -208,7 +214,8 @@ object MediaDetector {
     /**
      * After a page loads on a site with its own engine, read the engine's player config from
      * the page HTML with the page session and list every real variant it exposes. A page no
-     * engine matches is left to the browser request detection and the yt-dlp fallback.
+     * engine matches is left to the browser request detection; the browser never falls back
+     * to yt-dlp.
      */
     fun onPageFinished(context: Context, pageUrl: String, pageTitle: String, userAgent: String, isPrivate: Boolean) {
         if (!BrowserUrl.isHttp(pageUrl)) return
@@ -969,18 +976,19 @@ object MediaDetector {
         context: Context,
         selected: List<DetectedResource>,
         chosenVariants: Map<String, String>,
-        customFileName: String = "",
-        engineChoice: String = "auto"
+        customFileName: String = ""
     ): QueueOutcome {
         val now = System.currentTimeMillis()
         val tasks = ArrayList<Task>()
         val usedNames = HashSet<String>()
         var refused = 0
+        var refusedReason = ""
         val total = selected.size
         selected.forEachIndexed { index, r ->
             val refusal = r.refusal.ifBlank { r.drm }.ifBlank { MediaDetect.refusalFor(r.url) }
             if (refusal.isNotBlank() || r.drm.isNotBlank()) {
                 refused++
+                if (refusedReason.isBlank()) refusedReason = refusal
                 return@forEachIndexed
             }
             val chosen = r.variants.firstOrNull { it.id == chosenVariants[r.id] } ?: defaultVariant(r)
@@ -992,17 +1000,16 @@ object MediaDetector {
                 variants = r.variants,
                 resourceKind = r.kind,
                 resourceFormat = r.format,
-                engineId = r.engineId,
-                engineChoice = engineChoice
+                engineId = r.engineId
             )
             if (plan.refusal.isNotBlank()) {
                 refused++
+                if (refusedReason.isBlank()) refusedReason = plan.refusal
                 return@forEachIndexed
             }
             val url = plan.url
             val formatId = plan.formatId
             var mode = if (chosen?.audioOnly == true || r.kind == ResourceKind.AUDIO) Mode.AUDIO else Mode.VIDEO
-            if (plan.kind == PlanKind.YTDLP && r.kind == ResourceKind.AUDIO) mode = Mode.AUDIO
             var quality = plan.quality.ifBlank { r.resolution }
             if (quality.isBlank() && chosen != null) {
                 quality = if (chosen.audioOnly) "audio" else if (chosen.height > 0) chosen.height.toString() + "p" else ""
@@ -1015,7 +1022,6 @@ object MediaDetector {
             val ext = when {
                 plan.kind == PlanKind.HLS || plan.kind == PlanKind.DASH || plan.kind == PlanKind.PAIR ->
                     if (mode == Mode.AUDIO) "m4a" else "mp4"
-                plan.kind == PlanKind.YTDLP -> if (mode == Mode.AUDIO) "mp3" else "mp4"
                 else -> MediaDetect.extensionOf(url)
             }
             val rawName = when {
@@ -1047,6 +1053,7 @@ object MediaDetector {
                     id = UUID.randomUUID().toString(),
                     url = url,
                     mode = mode,
+                    lane = Lane.BROWSER,
                     formatId = formatId,
                     title = r.title,
                     fileName = name,
@@ -1062,12 +1069,28 @@ object MediaDetector {
                 )
             )
         }
-        val fresh = Duplicates.filterNew(Queue.snapshot().tasks, tasks)
+        val fresh = Duplicates.filterNew(BrowserQueue.snapshot().tasks, tasks)
         if (fresh.isNotEmpty()) {
-            Queue.addAll(fresh)
+            BrowserQueue.addAll(fresh)
             DownloadService.start(context)
         }
-        return QueueOutcome(fresh.size, tasks.size - fresh.size, refused)
+        return QueueOutcome(fresh.size, tasks.size - fresh.size, refused, refusedReason)
+    }
+
+    /** The strongest downloadable video resource for a page, used by Download video from page. */
+    fun pageVideoResource(pageUrl: String): DetectedResource? {
+        val page = _resources.value.filter { it.pageUrl == pageUrl && isDownloadable(it) }
+        val withVariants = page.filter { r ->
+            r.variants.any { DownloadPlanner.variantAvailable(it) && !it.audioOnly }
+        }
+        withVariants.maxByOrNull { r ->
+            r.variants.filter { !it.audioOnly && DownloadPlanner.variantAvailable(it) }
+                .maxOfOrNull { it.height } ?: 0
+        }?.let { return it }
+        return page
+            .filter { it.kind == ResourceKind.VIDEO }
+            .maxByOrNull { it.sizeBytes }
+            ?: page.firstOrNull { r -> r.variants.isEmpty() || r.variants.any { v -> DownloadPlanner.variantAvailable(v) } }
     }
 
     private fun ensureExtension(name: String, ext: String, stream: Boolean, mode: Mode, kind: ResourceKind): String {

@@ -62,7 +62,9 @@ fun GlobalSearchOverlay(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val state by Queue.state.collectAsState()
+    val appState by Queue.state.collectAsState()
+    val browserState by com.suhub.app.BrowserQueue.state.collectAsState()
+    val allTasks = appState.tasks + browserState.tasks
     var query by remember { mutableStateOf("") }
     var bookmarks by remember { mutableStateOf<List<SearchLink>>(emptyList()) }
     var history by remember { mutableStateOf<List<SearchLink>>(emptyList()) }
@@ -85,7 +87,7 @@ fun GlobalSearchOverlay(
         history = loaded.second
     }
 
-    val doneTasks = remember(state.tasks) { state.tasks.filter { it.status == TaskStatus.DONE } }
+    val doneTasks = remember(allTasks) { allTasks.filter { it.status == TaskStatus.DONE } }
     val byId = remember(doneTasks) { doneTasks.associateBy { it.id } }
     val files = remember(doneTasks) {
         doneTasks.map { SearchFile(it.id, it.fileName.ifBlank { it.title }, it.title) }

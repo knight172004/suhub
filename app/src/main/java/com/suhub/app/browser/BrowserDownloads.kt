@@ -2,15 +2,26 @@ package com.suhub.app.browser
 
 import android.content.Context
 import android.webkit.CookieManager
+import com.suhub.app.BrowserQueue
+import com.suhub.app.DownloadPlanner
 import com.suhub.app.DownloadService
 import com.suhub.app.Duplicates
+import com.suhub.app.Lane
 import com.suhub.app.Mode
-import com.suhub.app.Queue
+import com.suhub.app.PlanKind
+import com.suhub.app.RouteCodec
 import com.suhub.app.Task
 import java.util.UUID
 
-/** Queues browser found media and direct file links into the one central queue. */
+/**
+ * Queues browser found media and direct file links into the browser's own download queue
+ * (the browser lane), never the app's. Every task here is planned with the Suhub browser engine
+ * only (suhub-hls, suhub-pair, suhub-dash or suhub-direct); a link the browser engine cannot
+ * take is reported as unsupported and is never handed to yt-dlp.
+ */
 object BrowserDownloads {
+
+    private data class Planned(val task: Task?, val reason: String = "")
 
     private fun cookieFor(tab: BrowserTab, url: String): String = if (tab.isPrivate) "" else try {
         CookieManager.getInstance().getCookie(url) ?: ""
@@ -18,21 +29,40 @@ object BrowserDownloads {
         ""
     }
 
-    private fun mediaTask(tab: BrowserTab, item: MediaItem, userAgent: String): Task {
-        val cookie = cookieFor(tab, item.url)
-        val direct = item.kind != MediaKind.HLS && item.kind != MediaKind.DASH
-        return Task(
+    private fun mediaTask(tab: BrowserTab, item: MediaItem, userAgent: String): Planned {
+        val res = MediaDetector.resources.value.firstOrNull { it.url == item.url }
+        val page = item.pageUrl.ifBlank { tab.url ?: "" }
+        val kind = if (item.kind.audio) ResourceKind.AUDIO else ResourceKind.VIDEO
+        val chosen = res?.let { MediaDetector.defaultVariant(it) }
+        val plan = DownloadPlanner.plan(
+            pageUrl = page,
+            mediaUrl = item.url,
+            chosen = chosen,
+            variants = res?.variants ?: emptyList(),
+            resourceKind = kind,
+            resourceFormat = res?.format?.ifBlank { item.kind.label } ?: item.kind.label,
+            engineId = res?.engineId.orEmpty()
+        )
+        if (plan.refusal.isNotBlank()) return Planned(null, plan.refusal)
+        val url = plan.url
+        val cookie = cookieFor(tab, url)
+        val mode = if (chosen?.audioOnly == true || item.kind.audio) Mode.AUDIO else Mode.VIDEO
+        val task = Task(
             id = UUID.randomUUID().toString(),
-            url = item.url,
-            mode = if (item.kind.audio) Mode.AUDIO else Mode.VIDEO,
+            url = url,
+            mode = mode,
+            lane = Lane.BROWSER,
+            formatId = plan.formatId,
             title = item.name.substringBeforeLast('.', item.name),
-            referer = item.pageUrl.ifBlank { tab.url ?: "" },
+            referer = page,
             userAgent = userAgent,
             cookie = cookie,
-            cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(item.url) else "",
-            authHeaders = if (tab.isPrivate) "" else MediaDetector.authFor(item.url),
-            direct = direct
+            cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(url) else "",
+            authHeaders = if (tab.isPrivate) "" else MediaDetector.authFor(url),
+            direct = plan.kind == PlanKind.DIRECT,
+            quality = plan.quality
         )
+        return Planned(task)
     }
 
     /** One tap for every detected media item on the page; duplicates are skipped. */
@@ -43,19 +73,33 @@ object BrowserDownloads {
         userAgent: String,
         notice: (String) -> Unit
     ) {
-        val tasks = items.distinctBy { it.url }.map { mediaTask(tab, it, userAgent) }
-        val fresh = Duplicates.filterNew(Queue.snapshot().tasks, tasks)
+        val planned = items.distinctBy { it.url }.map { mediaTask(tab, it, userAgent) }
+        val tasks = planned.mapNotNull { it.task }
+        val unsupported = planned.filter { it.task == null }
+        if (tasks.isEmpty()) {
+            notice(unsupported.firstOrNull()?.reason?.ifBlank { null } ?: "Nothing to download")
+            return
+        }
+        val fresh = Duplicates.filterNew(BrowserQueue.snapshot().tasks, tasks)
         if (fresh.isEmpty()) {
             notice(if (tasks.isEmpty()) "Nothing to download" else "Already in downloads")
             return
         }
-        Queue.addAll(fresh)
+        BrowserQueue.addAll(fresh)
         DownloadService.start(context)
         DownloadFeed.started(fresh.first())
-        notice("Added " + fresh.size + " to downloads")
+        val skipped = tasks.size - fresh.size
+        notice(
+            "Added " + fresh.size + " to downloads" +
+                (if (unsupported.isNotEmpty()) ", " + unsupported.size + " not supported" else "") +
+                (if (skipped > 0) ", " + skipped + " already there" else "")
+        )
     }
 
-    /** Queues the page itself so yt-dlp's own extractor pulls the video with the page session. */
+    /**
+     * Download video from page: the Suhub engine's own page data for the active tab. No
+     * video the engine can take means an unsupported notice, never a yt-dlp page download.
+     */
     fun pageVideo(
         context: Context,
         tab: BrowserTab,
@@ -67,26 +111,50 @@ object BrowserDownloads {
             notice("Open a page first")
             return
         }
-        val cookie = cookieFor(tab, page)
+        val res = MediaDetector.pageVideoResource(page)
+        if (res == null) {
+            notice("Not supported by the Suhub engine: no video detected on this page")
+            return
+        }
+        val chosen = MediaDetector.defaultVariant(res)
+        val plan = DownloadPlanner.plan(
+            pageUrl = res.referer.ifBlank { page },
+            mediaUrl = res.url,
+            chosen = chosen,
+            variants = res.variants,
+            resourceKind = res.kind,
+            resourceFormat = res.format,
+            engineId = res.engineId
+        )
+        if (plan.refusal.isNotBlank()) {
+            notice(plan.refusal)
+            return
+        }
+        val url = plan.url
+        val cookie = cookieFor(tab, url)
         val title = tab.title.ifBlank { BrowserUrl.displayUrl(page) }.ifBlank { "Video" }
+        val mode = if (chosen?.audioOnly == true || res.kind == ResourceKind.AUDIO) Mode.AUDIO else Mode.VIDEO
         val task = Task(
             id = UUID.randomUUID().toString(),
-            url = page,
-            mode = Mode.VIDEO,
+            url = url,
+            mode = mode,
+            lane = Lane.BROWSER,
+            formatId = plan.formatId,
             title = title,
-            referer = page,
+            referer = res.referer.ifBlank { page },
             userAgent = userAgent,
-            cookie = cookie,
-            cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(page) else "",
-            authHeaders = if (tab.isPrivate) "" else MediaDetector.authFor(page),
-            direct = false
+            cookie = cookie.ifBlank { res.cookie },
+            cookieHost = if (cookie.isNotBlank()) BrowserUrl.hostOf(url) else res.cookieHost,
+            authHeaders = if (tab.isPrivate) "" else res.authHeaders.ifBlank { MediaDetector.authFor(url) },
+            direct = plan.kind == PlanKind.DIRECT,
+            quality = plan.quality
         )
-        val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
+        val dupe = BrowserQueue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
         if (dupe != null) {
             notice(Duplicates.message(dupe))
             return
         }
-        Queue.add(task)
+        BrowserQueue.add(task)
         DownloadService.start(context)
         DownloadFeed.started(task)
         notice("Downloading video from page")
@@ -109,6 +177,8 @@ object BrowserDownloads {
                 id = UUID.randomUUID().toString(),
                 url = url,
                 mode = Mode.VIDEO,
+                lane = Lane.BROWSER,
+                formatId = RouteCodec.DIRECT,
                 title = name.substringBeforeLast('.', name).ifBlank { "Image" },
                 fileName = name,
                 referer = page ?: "",
@@ -118,12 +188,12 @@ object BrowserDownloads {
                 direct = true
             )
         }
-        val fresh = Duplicates.filterNew(Queue.snapshot().tasks, tasks)
+        val fresh = Duplicates.filterNew(BrowserQueue.snapshot().tasks, tasks)
         if (fresh.isEmpty()) {
             notice(if (clean.isEmpty()) "No images to save" else "Already in downloads")
             return
         }
-        Queue.addAll(fresh)
+        BrowserQueue.addAll(fresh)
         DownloadService.start(context)
         DownloadFeed.started(fresh.first())
         notice("Saving " + fresh.size + " image" + (if (fresh.size == 1) "" else "s"))
@@ -152,6 +222,8 @@ object BrowserDownloads {
             id = UUID.randomUUID().toString(),
             url = url,
             mode = if (audio) Mode.AUDIO else Mode.VIDEO,
+            lane = Lane.BROWSER,
+            formatId = RouteCodec.DIRECT,
             title = name.substringBeforeLast('.', name),
             sizeBytes = if (length > 0L) length else 0L,
             referer = page,
@@ -161,12 +233,12 @@ object BrowserDownloads {
             authHeaders = if (tab.isPrivate) "" else MediaDetector.authFor(url),
             direct = true
         )
-        val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
+        val dupe = BrowserQueue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
         if (dupe != null) {
             notice(Duplicates.message(dupe))
             return
         }
-        Queue.add(task)
+        BrowserQueue.add(task)
         DownloadService.start(context)
         DownloadFeed.started(task)
         notice("Added to downloads")
@@ -179,13 +251,18 @@ object BrowserDownloads {
         userAgent: String,
         notice: (String) -> Unit
     ) {
-        val task = mediaTask(tab, item, userAgent)
-        val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
+        val planned = mediaTask(tab, item, userAgent)
+        val task = planned.task
+        if (task == null) {
+            notice(planned.reason.ifBlank { "Not supported by the Suhub engine" })
+            return
+        }
+        val dupe = BrowserQueue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
         if (dupe != null) {
             notice(Duplicates.message(dupe))
             return
         }
-        Queue.add(task)
+        BrowserQueue.add(task)
         DownloadService.start(context)
         DownloadFeed.started(task)
         notice("Added to downloads")

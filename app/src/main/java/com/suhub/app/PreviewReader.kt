@@ -5,6 +5,7 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /** What a pasted link turns out to be. */
 sealed class LinkProbeResult {
@@ -12,21 +13,85 @@ sealed class LinkProbeResult {
     data class Playlist(val info: PlaylistInfo) : LinkProbeResult()
 }
 
+/** Formats and subtitles read from a full yt-dlp probe, with the engine's own error line when it fails. */
+data class FormatProbe(
+    val formats: List<FormatOption> = emptyList(),
+    val subtitleLangs: List<String> = emptyList(),
+    val durationSec: Long = 0L,
+    val error: String = ""
+)
+
 /** Reads a link with yt-dlp's -J and keeps what the result card and pickers show. */
 object PreviewReader {
     const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    /** A flat read so a playlist answers with its entries without resolving each video. */
+    /**
+     * True for channel, playlist and search URLs that need --flat-playlist so listing them
+     * does not resolve every video. A single video link is probed in full so its formats
+     * come back in the same answer.
+     */
+    fun isPlaylistUrl(url: String): Boolean {
+        val lower = url.trim().lowercase(Locale.US)
+        if (lower.contains("list=")) return true
+        val path = lower.substringAfter("://").substringAfter('/', "")
+        return lower.contains("/playlist") || lower.contains("/channel/") || lower.contains("/@") ||
+            lower.contains("/c/") || lower.contains("/user/") || lower.contains("/results") ||
+            lower.contains("/feed/") || lower.contains("/videos")
+    }
+
+    /** The listing options for a link: -J always, --flat-playlist only for playlist-like URLs. */
+    fun probeArgs(url: String): List<String> {
+        val args = ArrayList<String>()
+        args.add("-J")
+        if (isPlaylistUrl(url)) args.add("--flat-playlist")
+        args.add("--no-warnings")
+        return args
+    }
+
+    /** The first real engine error line, without the ERROR: prefix, for the format sheet. */
+    fun errorLine(raw: String?): String {
+        val line = raw.orEmpty().replace("\r", "").lineSequence()
+            .map { it.trim().removePrefix("ERROR:").trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("WARNING:") }
+        return line?.take(220) ?: "Could not read the formats from the engine"
+    }
+
+    /** A read of the link; playlists are listed flat so they do not resolve every video. */
     fun probe(context: Context, url: String): LinkProbeResult? {
         val request = YoutubeDLRequest(url)
-        request.addOption("-J")
-        request.addOption("--flat-playlist")
-        request.addOption("--no-warnings")
+        for (option in probeArgs(url)) request.addOption(option)
         request.addOption("--user-agent", USER_AGENT)
         val response = YoutubeDL.getInstance().execute(request, null, null)
         return parseResult(url, response.out)
+    }
+
+    /**
+     * Full extraction without --flat-playlist: yt-dlp's own format list for the link, or the
+     * engine's actual error line so the sheet can show it with a Retry.
+     */
+    fun formats(context: Context, url: String): FormatProbe {
+        return try {
+            val request = YoutubeDLRequest(url)
+            request.addOption("-J")
+            request.addOption("--no-warnings")
+            request.addOption("--user-agent", USER_AGENT)
+            val response = YoutubeDL.getInstance().execute(request, null, null)
+            val out = response.out ?: ""
+            val parsed = try {
+                parse(url, out)
+            } catch (_: Throwable) {
+                null
+            }
+            if (parsed == null) {
+                FormatProbe(error = errorLine(out))
+            } else {
+                FormatProbe(parsed.formats, parsed.subtitleLangs, parsed.durationSec)
+            }
+        } catch (t: Throwable) {
+            FormatProbe(error = errorLine(t.message))
+        }
     }
 
     fun read(context: Context, url: String): Preview? = when (val result = probe(context, url)) {

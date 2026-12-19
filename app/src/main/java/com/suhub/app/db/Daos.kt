@@ -7,14 +7,14 @@ import androidx.room.Query
 
 @Dao
 interface QueueTaskDao {
-    @Query("SELECT * FROM queue_tasks ORDER BY position ASC")
-    suspend fun all(): List<QueueTaskEntity>
+    @Query("SELECT * FROM queue_tasks WHERE lane = :lane ORDER BY position ASC")
+    suspend fun all(lane: String): List<QueueTaskEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(rows: List<QueueTaskEntity>)
 
-    @Query("DELETE FROM queue_tasks")
-    suspend fun clear()
+    @Query("DELETE FROM queue_tasks WHERE lane = :lane")
+    suspend fun clear(lane: String)
 
     @Query("SELECT COUNT(*) FROM queue_tasks")
     suspend fun count(): Int

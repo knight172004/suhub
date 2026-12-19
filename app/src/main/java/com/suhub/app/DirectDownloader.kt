@@ -73,7 +73,7 @@ object DirectDownloader {
                 val segments = Segments.plan(total, count)
                 if (downloadSegments(context, task, tempDir, segments, total, connections, notify)) {
                     assemble(tempDir, segments, outFile)
-                    val checked = verifyFile(task.id, outFile, sourceHash)
+                    val checked = verifyFile(task, outFile, sourceHash)
                     if (checked == null) return
                     verified = checked
                 } else {
@@ -93,20 +93,20 @@ object DirectDownloader {
                 verified = checked
             }
 
-            if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) {
-                Queue.cancel(task.id)
+            if (Queues.of(task.lane).statusOf(task.id) == TaskStatus.CANCELLED) {
+                Queues.of(task.lane).cancel(task.id)
                 return
             }
-            if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
+            if (Queues.of(task.lane).statusOf(task.id) == TaskStatus.PAUSED) return
             val name = Files.safeName(if (task.fileName.isNotBlank()) task.fileName else MediaClassifier.fileName(disposition, finalUrl))
             val saved = Files.exportDirect(context, outFile, name)
             val title = name.substringBeforeLast('.', name).ifBlank { task.title.ifBlank { name } }
             val finishedAt = System.currentTimeMillis()
-            val existingFiles = Queue.snapshot().tasks
+            val existingFiles = Queues.of(task.lane).snapshot().tasks
                 .filter { it.id != task.id && it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
                 .map { FileEntry(it.fileUri.orEmpty(), it.fileName, it.sizeBytes) }
             val duplicateOf = FileDuplicates.duplicateName(saved.name, saved.size, saved.uri, existingFiles)
-            Queue.update(task.id) {
+            Queues.of(task.lane).update(task.id) {
                 it.copy(
                     status = TaskStatus.DONE,
                     progress = 1f,
@@ -122,13 +122,13 @@ object DirectDownloader {
                     finishedAt = finishedAt
                 )
             }
-            Queue.snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(context, it) }
+            Queues.of(task.lane).snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(context, it) }
             notify(title, 100, "")
         } catch (t: Throwable) {
-            val status = Queue.statusOf(task.id)
+            val status = Queues.of(task.lane).statusOf(task.id)
             if (status != TaskStatus.CANCELLED && status != TaskStatus.PAUSED) {
                 if (Prefs.wifiOnly(context) && !Net.isWifi(context)) {
-                    Queue.update(task.id) {
+                    Queues.of(task.lane).update(task.id) {
                         it.copy(status = TaskStatus.QUEUED, progress = 0f, speed = "", eta = -1L, error = null)
                     }
                     return
@@ -138,7 +138,7 @@ object DirectDownloader {
                     timedOut = t is SocketTimeoutException,
                     hadReferer = task.referer.isNotBlank()
                 )
-                Queue.update(task.id) {
+                Queues.of(task.lane).update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = message)
                 }
             }
@@ -170,7 +170,7 @@ object DirectDownloader {
             outFile.outputStream().use { output ->
                 val buf = ByteArray(BUFFER)
                 while (true) {
-                    val status = Queue.statusOf(task.id)
+                    val status = Queues.of(task.lane).statusOf(task.id)
                     if (status == TaskStatus.CANCELLED) throw IOException("Cancelled")
                     if (status == TaskStatus.PAUSED) throw IOException("Paused")
                     if (Prefs.wifiOnly(context) && !Net.isWifi(context)) throw IOException("WIFI_LOST")
@@ -191,13 +191,13 @@ object DirectDownloader {
                 }
             }
         }
-        val endStatus = Queue.statusOf(task.id)
+        val endStatus = Queues.of(task.lane).statusOf(task.id)
         if (endStatus == TaskStatus.CANCELLED) throw IOException("Cancelled")
         if (endStatus == TaskStatus.PAUSED) throw IOException("Paused")
         if (sourceHash != null && digest != null) {
             val actual = Checksum.hex(digest.digest())
             if (!Checksum.matches(sourceHash, actual)) {
-                Queue.update(task.id) {
+                Queues.of(task.lane).update(task.id) {
                     it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = Checksum.MISMATCH)
                 }
                 return null
@@ -250,7 +250,7 @@ object DirectDownloader {
                                         FileOutputStream(part, true).use { output ->
                                             val buf = ByteArray(BUFFER)
                                             while (true) {
-                                                val status = Queue.statusOf(task.id)
+                                                val status = Queues.of(task.lane).statusOf(task.id)
                                                 if (status == TaskStatus.CANCELLED) {
                                                     throw IOException("Cancelled")
                                                 }
@@ -292,7 +292,7 @@ object DirectDownloader {
                             } catch (r: RangeUnsupported) {
                                 throw r
                             } catch (t: Throwable) {
-                                val status = Queue.statusOf(task.id)
+                                val status = Queues.of(task.lane).statusOf(task.id)
                                 if (status == TaskStatus.CANCELLED || status == TaskStatus.PAUSED) throw t
                                 if (Prefs.wifiOnly(context) && !Net.isWifi(context)) throw t
                                 if (attempt >= Segments.MAX_ATTEMPTS) throw t
@@ -324,11 +324,11 @@ object DirectDownloader {
         for (segment in segments) partFile(tempDir, segment.index).delete()
     }
 
-    private fun verifyFile(taskId: String, file: File, sourceHash: SourceHash?): String? {
+    private fun verifyFile(task: Task, file: File, sourceHash: SourceHash?): String? {
         if (sourceHash == null) return ""
         val actual = Checksum.fileHex(file, sourceHash.algo) ?: return ""
         if (!Checksum.matches(sourceHash, actual)) {
-            Queue.update(taskId) {
+            Queues.of(task.lane).update(task.id) {
                 it.copy(status = TaskStatus.FAILED, speed = "", eta = -1L, error = Checksum.MISMATCH)
             }
             return null
@@ -351,7 +351,7 @@ object DirectDownloader {
             0f
         }
         val speedLabel = Transfer.rate(snap.bps)
-        Queue.update(task.id, save = false) { item ->
+        Queues.of(task.lane).update(task.id, save = false) { item ->
             item.copy(
                 progress = fraction,
                 speed = speedLabel,

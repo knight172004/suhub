@@ -1,5 +1,6 @@
 package com.suhub.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,7 +82,8 @@ fun LibraryScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val state by Queue.state.collectAsState()
+    val appState by Queue.state.collectAsState()
+    val browserState by com.suhub.app.BrowserQueue.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
     var sortMenu by remember { mutableStateOf(false) }
@@ -102,7 +104,8 @@ fun LibraryScreen(
         scope.launch {
             val app = context.applicationContext
             val entry = withContext(Dispatchers.IO) { Trash.put(app, task) }
-            Queue.remove(task.id)
+            val queue = com.suhub.app.Queues.of(task.lane)
+            queue.remove(task.id)
             if (entry != null) {
                 val result = snackbar.showSnackbar(
                     message = "Moved to trash",
@@ -113,7 +116,7 @@ fun LibraryScreen(
                 if (result == SnackbarResult.ActionPerformed) {
                     val saved = withContext(Dispatchers.IO) { Trash.restore(app, entry.id) }
                     if (saved != null) {
-                        Queue.add(
+                        queue.add(
                             task.copy(
                                 fileUri = saved.uri,
                                 fileName = saved.name,
@@ -127,9 +130,23 @@ fun LibraryScreen(
         }
     }
 
-    val done = state.tasks.filter { it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
+    // Both download systems save into the same library.
+    val done = (appState.tasks + browserState.tasks)
+        .filter { it.status == TaskStatus.DONE && !it.fileUri.isNullOrBlank() }
     val all = remember(done) { Library.files(done) }
     val grouped = remember(all, query, sort) { Library.group(all, query, sort) }
+
+    BackHandler(enabled = searchOpen || pdfUri != null || showPlaylists || selectMode) {
+        when {
+            pdfUri != null -> pdfUri = null
+            showPlaylists -> showPlaylists = false
+            searchOpen -> searchOpen = false
+            selectMode -> {
+                selectMode = false
+                selected.clear()
+            }
+        }
+    }
 
     if (searchOpen) {
         GlobalSearchOverlay(
@@ -391,7 +408,7 @@ fun LibraryScreen(
                 val ref = FileOps.FileRef(task.fileUri ?: "", task.fileName, task.sizeBytes, "")
                 when (val result = FileOps.move(context, ref, dest)) {
                     is FileOps.MoveResult.Moved -> {
-                        Queue.update(task.id) {
+                        com.suhub.app.Queues.of(task.lane).update(task.id) {
                             it.copy(
                                 fileUri = result.ref.uri,
                                 fileName = result.ref.name,
@@ -575,7 +592,7 @@ private fun RenameDialog(task: Task, onDismiss: () -> Unit) {
             TextButton(onClick = {
                 val result = Renames.rename(context, task, text)
                 if (result != null) {
-                    Queue.update(task.id) { it.copy(fileName = result.name, fileUri = result.uri) }
+                    com.suhub.app.Queues.of(task.lane).update(task.id) { it.copy(fileName = result.name, fileUri = result.uri) }
                     onDismiss()
                 } else {
                     failed = true

@@ -6,6 +6,7 @@ import com.suhub.app.browser.ResourceKind
 import com.suhub.app.browser.SiteEngines
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,11 +50,27 @@ class DownloadPlanTest {
         assertFalse(RouteCodec.isHls("137+140"))
         assertEquals("suhub", RouteCodec.engineOf(RouteCodec.hls()))
         assertEquals("ytdlp", RouteCodec.engineOf(null))
-        val auto = RouteCodec.auto(RouteCodec.hls("https://cdn.test/a.m3u8"))
-        assertEquals("auto", RouteCodec.engineOf(auto))
-        assertTrue(RouteCodec.isAuto(auto))
-        assertTrue(RouteCodec.isHls(RouteCodec.inner(auto)))
-        assertEquals("https://cdn.test/a.m3u8", RouteCodec.audioUrl(RouteCodec.inner(auto)))
+        assertEquals(RouteCodec.Route.HLS, RouteCodec.route(RouteCodec.hls()))
+        assertEquals(RouteCodec.Route.PAIR, RouteCodec.route(RouteCodec.pair("https://cdn.test/a.m4a")))
+        assertEquals(RouteCodec.Route.DASH, RouteCodec.route(RouteCodec.dash(720)))
+        assertEquals(RouteCodec.Route.DIRECT, RouteCodec.route(RouteCodec.DIRECT))
+        assertEquals(RouteCodec.Route.YTDLP, RouteCodec.route("137+140"))
+        assertEquals(RouteCodec.Route.YTDLP, RouteCodec.route(null))
+    }
+
+    @Test
+    fun legacyAutoNeverRoutesToYtdlp() {
+        val legacyHls = "suhub-auto|" + RouteCodec.hls("https://cdn.test/a.m3u8")
+        assertEquals(RouteCodec.Route.HLS, RouteCodec.route(legacyHls))
+        assertEquals("https://cdn.test/a.m3u8", RouteCodec.audioUrl(RouteCodec.normalized(legacyHls)))
+        assertNull(RouteCodec.ytdlpFormat(legacyHls))
+        val legacyDash = "suhub-auto|" + RouteCodec.dash(720)
+        assertEquals(RouteCodec.Route.DASH, RouteCodec.route(legacyDash))
+        val legacyYtdlp = "suhub-auto|" + RouteCodec.ytdlp("137+140")
+        assertEquals(RouteCodec.Route.UNSUPPORTED, RouteCodec.route(legacyYtdlp))
+        assertNull(RouteCodec.ytdlpFormat(legacyYtdlp))
+        assertEquals(RouteCodec.Route.UNSUPPORTED, RouteCodec.route("suhub-auto"))
+        assertEquals("suhub", RouteCodec.engineOf(legacyYtdlp))
     }
 
     @Test
@@ -61,57 +78,65 @@ class DownloadPlanTest {
         val info = MediaDetect.parseHls(master, "https://cdn.stream-cdn.topcineema.com/movie/master.m3u8")
         val video = info.variants.first { !it.audioOnly && it.height == 720 }
         val audio = info.variants.first { it.audioOnly }
-        val suhub = DownloadPlanner.plan(
+        val plan = DownloadPlanner.plan(
             pageUrl = "https://topcineema.com/watch/1",
             mediaUrl = "https://cdn.stream-cdn.topcineema.com/movie/master.m3u8",
             chosen = video,
             variants = info.variants,
             resourceKind = ResourceKind.VIDEO,
             resourceFormat = "HLS",
-            engineId = "topcineema",
-            engineChoice = "suhub"
+            engineId = "topcineema"
         )
-        assertEquals(PlanKind.HLS, suhub.kind)
-        assertTrue(suhub.refusal.isBlank())
-        assertEquals("https://cdn.stream-cdn.topcineema.com/movie/720p/index.m3u8", suhub.url)
-        assertEquals("https://cdn.stream-cdn.topcineema.com/movie/audio/en.m3u8", suhub.audioUrl)
-        assertEquals(RouteCodec.hls(audio.url), suhub.formatId)
-        assertEquals("TopCineema", suhub.engineName)
-        assertEquals("720p", suhub.quality)
-        assertTrue(suhub.headers.contains(SiteEngines.HEADER_REFERER))
-        val auto = DownloadPlanner.plan(
-            pageUrl = "https://topcineema.com/watch/1",
-            mediaUrl = "https://cdn.stream-cdn.topcineema.com/movie/master.m3u8",
-            chosen = video,
-            variants = info.variants,
-            resourceKind = ResourceKind.VIDEO,
-            resourceFormat = "HLS",
-            engineId = "topcineema",
-            engineChoice = "auto"
-        )
-        assertEquals(PlanKind.HLS, auto.kind)
-        assertTrue(RouteCodec.isAuto(auto.formatId))
-        assertEquals(RouteCodec.hls(audio.url), RouteCodec.inner(auto.formatId))
+        assertEquals(PlanKind.HLS, plan.kind)
+        assertTrue(plan.refusal.isBlank())
+        assertEquals("https://cdn.stream-cdn.topcineema.com/movie/720p/index.m3u8", plan.url)
+        assertEquals("https://cdn.stream-cdn.topcineema.com/movie/audio/en.m3u8", plan.audioUrl)
+        assertEquals(RouteCodec.hls(audio.url), plan.formatId)
+        assertEquals(RouteCodec.Route.HLS, RouteCodec.route(plan.formatId))
+        assertEquals("TopCineema", plan.engineName)
+        assertEquals("720p", plan.quality)
+        assertTrue(plan.headers.contains(SiteEngines.HEADER_REFERER))
     }
 
     @Test
-    fun ytdlpChoiceKeepsYtdlpFormatSelector() {
+    fun browserPlansNeverUseYtdlp() {
         val info = MediaDetect.parseHls(master, "https://cdn.random.test/movie/master.m3u8")
         val video = info.variants.first { !it.audioOnly && it.height == 720 }
-        val plan = DownloadPlanner.plan(
+        val hls = DownloadPlanner.plan(
             pageUrl = "https://random.test/watch",
             mediaUrl = "https://cdn.random.test/movie/master.m3u8",
             chosen = video,
             variants = info.variants,
             resourceKind = ResourceKind.VIDEO,
-            resourceFormat = "HLS",
-            engineChoice = "ytdlp"
+            resourceFormat = "HLS"
         )
-        assertEquals(PlanKind.YTDLP, plan.kind)
-        assertEquals("yt-dlp", plan.engineName)
-        assertTrue(RouteCodec.isYtdlp(plan.formatId))
-        assertEquals(video.selector, RouteCodec.ytdlpFormat(plan.formatId))
-        assertEquals("ytdlp", RouteCodec.engineOf(plan.formatId))
+        assertEquals(PlanKind.HLS, hls.kind)
+        assertEquals(RouteCodec.Route.HLS, RouteCodec.route(hls.formatId))
+        val direct = DownloadPlanner.plan(
+            pageUrl = "https://random.test/watch",
+            mediaUrl = "https://cdn.random.test/clip.mp4",
+            chosen = null,
+            variants = emptyList(),
+            resourceKind = ResourceKind.VIDEO,
+            resourceFormat = "MP4"
+        )
+        assertEquals(PlanKind.DIRECT, direct.kind)
+        assertEquals(RouteCodec.Route.DIRECT, RouteCodec.route(direct.formatId))
+        val variants = youtubeVariants()
+        val audioThread = variants.first { it.selector == "140" }
+        val audio = DownloadPlanner.plan(
+            pageUrl = "https://www.youtube.com/watch?v=abc",
+            mediaUrl = audioThread.url,
+            chosen = audioThread,
+            variants = variants,
+            resourceKind = ResourceKind.VIDEO,
+            resourceFormat = "M4A",
+            engineId = "youtube"
+        )
+        assertEquals(PlanKind.DIRECT, audio.kind)
+        assertEquals(RouteCodec.Route.DIRECT, RouteCodec.route(audio.formatId))
+        assertTrue(RouteCodec.route(hls.formatId) != RouteCodec.Route.YTDLP)
+        assertTrue(RouteCodec.route(direct.formatId) != RouteCodec.Route.YTDLP)
     }
 
     @Test
@@ -124,8 +149,7 @@ class DownloadPlanTest {
             chosen = audio,
             variants = info.variants,
             resourceKind = ResourceKind.VIDEO,
-            resourceFormat = "HLS",
-            engineChoice = "suhub"
+            resourceFormat = "HLS"
         )
         assertEquals(PlanKind.HLS, plan.kind)
         assertEquals("https://cdn.random.test/movie/audio/en.m3u8", plan.url)
@@ -138,8 +162,7 @@ class DownloadPlanTest {
             chosen = null,
             variants = emptyList(),
             resourceKind = ResourceKind.VIDEO,
-            resourceFormat = "HLS",
-            engineChoice = "suhub"
+            resourceFormat = "HLS"
         )
         assertEquals(PlanKind.HLS, plain.kind)
         assertEquals(RouteCodec.hls(), plain.formatId)
@@ -167,6 +190,7 @@ class DownloadPlanTest {
             resourceFormat = "HLS"
         )
         assertTrue(plan.refusal.isNotBlank())
+        assertEquals(PlanKind.UNSUPPORTED, plan.kind)
         val listing = DownloadPlanner.downloadableVariants(
             listOf(blocked, preview, preview.copy(id = "ok", url = "https://cdn.test/720.m3u8", codecs = "avc1"))
         )
@@ -175,7 +199,7 @@ class DownloadPlanTest {
     }
 
     @Test
-    fun youtubeVariantsUseSuhubEngineWithPairOrDirectAndYtdlpChoice() {
+    fun youtubeVariantsUseSuhubEngineWithPairOrDirect() {
         val variants = youtubeVariants()
         val video = variants.first { it.selector == "137" }
         val audio = variants.first { it.selector == "140" }
@@ -187,8 +211,7 @@ class DownloadPlanTest {
             variants = variants,
             resourceKind = ResourceKind.VIDEO,
             resourceFormat = "MP4",
-            engineId = "youtube",
-            engineChoice = "suhub"
+            engineId = "youtube"
         )
         assertEquals(PlanKind.PAIR, pair.kind)
         assertEquals(video.url, pair.url)
@@ -202,8 +225,7 @@ class DownloadPlanTest {
             variants = variants,
             resourceKind = ResourceKind.VIDEO,
             resourceFormat = "MP4",
-            engineId = "youtube",
-            engineChoice = "suhub"
+            engineId = "youtube"
         )
         assertEquals(PlanKind.DIRECT, single.kind)
         assertEquals(RouteCodec.DIRECT, single.formatId)
@@ -214,23 +236,9 @@ class DownloadPlanTest {
             variants = variants,
             resourceKind = ResourceKind.VIDEO,
             resourceFormat = "M4A",
-            engineId = "youtube",
-            engineChoice = "suhub"
+            engineId = "youtube"
         )
         assertEquals(PlanKind.DIRECT, audioOnly.kind)
-        val yt = DownloadPlanner.plan(
-            pageUrl = "https://www.youtube.com/watch?v=abc",
-            mediaUrl = video.url,
-            chosen = video,
-            variants = variants,
-            resourceKind = ResourceKind.VIDEO,
-            resourceFormat = "MP4",
-            engineId = "youtube",
-            engineChoice = "ytdlp"
-        )
-        assertEquals(PlanKind.YTDLP, yt.kind)
-        assertEquals("https://www.youtube.com/watch?v=abc", yt.url)
-        assertEquals("137+251", RouteCodec.ytdlpFormat(yt.formatId))
         val facts = DownloadPlanner.variantFacts(video)
         assertTrue(facts.contains("YouTube"))
         assertTrue(facts.contains("Video"))
@@ -243,36 +251,26 @@ class DownloadPlanTest {
     }
 
     @Test
-    fun browserYoutubeWithoutDirectUrlRefusesInSuhubModeAndAutoFallsBackToYtdlp() {
+    fun browserYoutubeWithoutDirectUrlIsRefusedByTheSuhubEngine() {
         val cipher = "{\"itag\":137,\"mimeType\":\"video/mp4; codecs=\\\"avc1.640028\\\"\",\"width\":1920,\"height\":1080,\"bitrate\":2500000,\"qualityLabel\":\"1080p\",\"signatureCipher\":\"s=xyz&url=https%3A%2F%2Frr1.test%2Fvideoplayback\"}"
         val formats = "\"adaptiveFormats\":[$cipher]"
         val html = "<html><script>var ytInitialPlayerResponse = {\"streamingData\":{$formats}};</script></html>"
         val variants = SiteEngines.parseYouTube(html, "https://www.youtube.com/watch?v=abc")
         val only = variants.first()
         assertEquals("https://www.youtube.com/watch?v=abc", only.url)
-        val strict = DownloadPlanner.plan(
+        val plan = DownloadPlanner.plan(
             pageUrl = "https://www.youtube.com/watch?v=abc",
             mediaUrl = only.url,
             chosen = only,
             variants = variants,
             resourceKind = ResourceKind.VIDEO,
             resourceFormat = "MP4",
-            engineId = "youtube",
-            engineChoice = "suhub"
+            engineId = "youtube"
         )
-        assertTrue(strict.refusal.isNotBlank())
-        val auto = DownloadPlanner.plan(
-            pageUrl = "https://www.youtube.com/watch?v=abc",
-            mediaUrl = only.url,
-            chosen = only,
-            variants = variants,
-            resourceKind = ResourceKind.VIDEO,
-            resourceFormat = "MP4",
-            engineId = "youtube",
-            engineChoice = "auto"
-        )
-        assertEquals(PlanKind.YTDLP, auto.kind)
-        assertEquals("137", RouteCodec.ytdlpFormat(auto.formatId))
+        assertTrue(plan.refusal.isNotBlank())
+        assertEquals(PlanKind.UNSUPPORTED, plan.kind)
+        assertTrue(plan.refusal.contains("Suhub engine"))
+        assertNull(RouteCodec.ytdlpFormat(plan.formatId))
     }
 
     @Test
@@ -290,8 +288,7 @@ class DownloadPlanTest {
             variants = variants,
             resourceKind = ResourceKind.VIDEO,
             resourceFormat = "MP4",
-            engineId = "tiktok",
-            engineChoice = "suhub"
+            engineId = "tiktok"
         )
         assertEquals(PlanKind.DIRECT, plan.kind)
         assertEquals("https://v16-webapp.tiktok.com/720.mp4", plan.url)
@@ -320,8 +317,7 @@ class DownloadPlanTest {
             chosen = top,
             variants = dashInfo.variants,
             resourceKind = ResourceKind.VIDEO,
-            resourceFormat = "DASH",
-            engineChoice = "suhub"
+            resourceFormat = "DASH"
         )
         assertEquals(PlanKind.DASH, dashPlan.kind)
         assertEquals(RouteCodec.dash(1080), dashPlan.formatId)
@@ -332,8 +328,7 @@ class DownloadPlanTest {
             chosen = null,
             variants = emptyList(),
             resourceKind = ResourceKind.VIDEO,
-            resourceFormat = "MP4",
-            engineChoice = "suhub"
+            resourceFormat = "MP4"
         )
         assertEquals(PlanKind.DIRECT, direct.kind)
         assertEquals("https://cdn.random.test/clip.mp4", direct.url)

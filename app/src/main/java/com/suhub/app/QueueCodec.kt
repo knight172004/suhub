@@ -21,6 +21,7 @@ object QueueCodec {
             o.put("id", task.id)
             o.put("url", task.url)
             o.put("mode", task.mode.name)
+            o.put("lane", task.lane.id)
             if (task.formatId != null) o.put("formatId", task.formatId) else o.put("formatId", JSONObject.NULL)
             o.put("title", task.title)
             o.put("playlistIndex", task.playlistIndex)
@@ -82,6 +83,7 @@ object QueueCodec {
                         id = id,
                         url = url,
                         mode = mode,
+                        lane = Lane.of(o.optString("lane", Lane.APP.id)),
                         formatId = formatId,
                         title = o.optString("title", ""),
                         playlistIndex = o.optInt("playlistIndex", 0),
