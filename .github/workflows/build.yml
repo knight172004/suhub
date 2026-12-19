@@ -25,10 +25,14 @@ jobs:
 
       - name: Apply source patch
         run: |
+          # tools/patch.b64 holds "<release tag>/<asset name>" for the patch of this build,
+          # so a temp prerelease can be replaced for every version without editing this file.
           if [ -f tools/patch.b64 ]; then
-            NAME=$(tr -d '[:space:]' < tools/patch.b64)
-            echo "patch asset: $NAME"
-            curl -fsSL "https://github.com/knight172004/suhub/releases/download/v3.1.0-src-tmp/$NAME" -o "$RUNNER_TEMP/patch.py"
+            SPEC=$(tr -d '[:space:]' < tools/patch.b64)
+            TAG="${SPEC%%/*}"
+            NAME="${SPEC##*/}"
+            echo "patch asset: $TAG/$NAME"
+            curl -fsSL "https://github.com/knight172004/suhub/releases/download/$TAG/$NAME" -o "$RUNNER_TEMP/patch.py"
             python3 "$RUNNER_TEMP/patch.py"
           else
             echo "no patch"
