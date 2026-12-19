@@ -37,45 +37,59 @@ object ThemeMode {
     }
 }
 
+/**
+ * Suhub's own identity: Ocean-Teal as the one accent and Coral as the warm second voice.
+ * Deep teal-black surfaces, teal for the primary action and progress, coral for highlights
+ * and the small moments (badges, the wordmark dot, selection accents).
+ */
 object SuhubColors {
-    // Dark: deep blue-black surfaces with a vivid teal accent.
-    val BgDark = Color(0xFF05090B)
-    val SurfaceDark = Color(0xFF0C1316)
-    val SurfaceHighDark = Color(0xFF152126)
-    val Accent = Color(0xFF2BE0DC)
-    val AccentDeep = Color(0xFF14A8A6)
-    val OnAccent = Color(0xFF00201F)
-    val TextDark = Color(0xFFEAF6F6)
-    val TextDimDark = Color(0xFF93AFB1)
-    val OutlineDark = Color(0xFF22363A)
+    // Dark: deep ocean surfaces with the ocean-teal accent.
+    val BgDark = Color(0xFF05141A)
+    val SurfaceDark = Color(0xFF0A2027)
+    val SurfaceHighDark = Color(0xFF12303A)
+    val Accent = Color(0xFF14CFC0)
+    val AccentDeep = Color(0xFF0B8F8A)
+    val OnAccent = Color(0xFF00201E)
+    val Coral = Color(0xFFFF6F61)
+    val CoralDeep = Color(0xFFB94236)
+    val OnCoral = Color(0xFF2B0906)
+    val TextDark = Color(0xFFEAF7F6)
+    val TextDimDark = Color(0xFF90B4B7)
+    val OutlineDark = Color(0xFF1D404A)
+
+    // Browser start page: dark teal, a touch lighter at the top.
+    val StartTop = Color(0xFF0C2C34)
+    val StartBottom = Color(0xFF05141A)
 
     // True black for AMOLED screens.
     val BgBlack = Color(0xFF000000)
-    val SurfaceBlack = Color(0xFF080C0D)
-    val SurfaceHighBlack = Color(0xFF12191B)
-    val OutlineBlack = Color(0xFF1D2A2C)
+    val SurfaceBlack = Color(0xFF061012)
+    val SurfaceHighBlack = Color(0xFF0E1E22)
+    val OutlineBlack = Color(0xFF183036)
 
-    val BgLight = Color(0xFFF3FAFA)
+    val BgLight = Color(0xFFEFF8F7)
     val SurfaceLight = Color(0xFFFFFFFF)
-    val SurfaceHighLight = Color(0xFFE3F1F1)
-    val AccentLight = Color(0xFF0B8F8C)
+    val SurfaceHighLight = Color(0xFFD8EFEC)
+    val AccentLight = Color(0xFF0A8C85)
     val OnAccentLight = Color(0xFFFFFFFF)
-    val TextLight = Color(0xFF0B1819)
-    val TextDimLight = Color(0xFF4C6466)
-    val OutlineLight = Color(0xFFC7DBDB)
+    val TextLight = Color(0xFF07201F)
+    val TextDimLight = Color(0xFF4A6668)
+    val OutlineLight = Color(0xFFBFDBD8)
 }
 
 private val DarkScheme = darkColorScheme(
     primary = SuhubColors.Accent,
     onPrimary = SuhubColors.OnAccent,
-    primaryContainer = Color(0xFF0E3B3B),
-    onPrimaryContainer = Color(0xFF9BF2EE),
+    primaryContainer = Color(0xFF0C3A3C),
+    onPrimaryContainer = Color(0xFF9BF3EC),
     secondary = SuhubColors.Accent,
     onSecondary = SuhubColors.OnAccent,
     secondaryContainer = Color(0xFF123A3D),
     onSecondaryContainer = Color(0xFFB6F5F2),
-    tertiary = SuhubColors.AccentDeep,
-    onTertiary = SuhubColors.OnAccent,
+    tertiary = SuhubColors.Coral,
+    onTertiary = SuhubColors.OnCoral,
+    tertiaryContainer = Color(0xFF4A1E18),
+    onTertiaryContainer = Color(0xFFFFDAD5),
     background = SuhubColors.BgDark,
     onBackground = SuhubColors.TextDark,
     surface = SuhubColors.SurfaceDark,
@@ -91,13 +105,15 @@ private val BlackScheme = darkColorScheme(
     primary = SuhubColors.Accent,
     onPrimary = SuhubColors.OnAccent,
     primaryContainer = Color(0xFF0E3333),
-    onPrimaryContainer = Color(0xFF9BF2EE),
+    onPrimaryContainer = Color(0xFF9BF3EC),
     secondary = SuhubColors.Accent,
     onSecondary = SuhubColors.OnAccent,
     secondaryContainer = Color(0xFF103234),
     onSecondaryContainer = Color(0xFFB6F5F2),
-    tertiary = SuhubColors.AccentDeep,
-    onTertiary = SuhubColors.OnAccent,
+    tertiary = SuhubColors.Coral,
+    onTertiary = SuhubColors.OnCoral,
+    tertiaryContainer = Color(0xFF421A15),
+    onTertiaryContainer = Color(0xFFFFDAD5),
     background = SuhubColors.BgBlack,
     onBackground = SuhubColors.TextDark,
     surface = SuhubColors.SurfaceBlack,
@@ -118,8 +134,10 @@ private val LightScheme = lightColorScheme(
     onSecondary = SuhubColors.OnAccentLight,
     secondaryContainer = Color(0xFFD3EFEE),
     onSecondaryContainer = Color(0xFF003735),
-    tertiary = SuhubColors.AccentLight,
-    onTertiary = SuhubColors.OnAccentLight,
+    tertiary = SuhubColors.CoralDeep,
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFFDAD5),
+    onTertiaryContainer = Color(0xFF3D0704),
     background = SuhubColors.BgLight,
     onBackground = SuhubColors.TextLight,
     surface = SuhubColors.SurfaceLight,
@@ -131,8 +149,9 @@ private val LightScheme = lightColorScheme(
     onError = Color(0xFFFFFFFF)
 )
 
+/** Bigger, softer corners than the Material 3 default scale: every surface reads rounded. */
 private val SuhubShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
+    extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(Tokens.Radius12.dp),
     medium = RoundedCornerShape(Tokens.Radius20.dp),
     large = RoundedCornerShape(Tokens.Radius28.dp),
