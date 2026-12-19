@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -37,7 +40,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,11 +57,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +87,7 @@ import com.suhub.app.Prefs
 import com.suhub.app.Preview
 import com.suhub.app.PreviewReader
 import com.suhub.app.Queue
+import com.suhub.app.R
 import com.suhub.app.ShareHandoff
 import com.suhub.app.SharedItem
 import com.suhub.app.SubtitleChoices
@@ -461,16 +467,27 @@ fun HomeScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Tokens.Space20.dp)
         ) {
-            Spacer(Modifier.height(Tokens.Space20.dp))
+            Spacer(Modifier.height(Tokens.Space16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "SUHUB",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp,
-                    color = MaterialTheme.colorScheme.onBackground,
+                Row(
+                    verticalAlignment = Alignment.Bottom,
                     modifier = Modifier.weight(1f)
-                )
+                ) {
+                    Text(
+                        text = "SUHUB",
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 4.sp,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Box(
+                        Modifier
+                            .padding(start = 4.dp, bottom = 4.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.tertiary)
+                    )
+                }
                 IconButton(onClick = {
                     Haptics.tap(view)
                     searchOpen = true
@@ -478,81 +495,51 @@ fun HomeScreen(
                     Icon(Icons.Filled.Search, contentDescription = "Search")
                 }
             }
-            Spacer(Modifier.height(Tokens.Space16.dp))
-            OutlinedTextField(
-                value = link,
-                onValueChange = { link = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Paste a link") },
-                singleLine = true,
-                shape = RoundedCornerShape(Tokens.Radius16.dp),
-                trailingIcon = {
-                    if (link.isNotEmpty()) {
-                        IconButton(onClick = { link = "" }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear")
-                        }
-                    }
-                }
-            )
             Spacer(Modifier.height(Tokens.Space12.dp))
+            HomeSearchPill(
+                value = link,
+                onValue = { link = it },
+                onClear = { link = "" }
+            )
+            Spacer(Modifier.height(Tokens.Space20.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                OutlinedButton(
-                    onClick = {
-                        Haptics.tap(view)
-                        val pasted = clipboard.getText()?.text
-                        if (!pasted.isNullOrBlank()) {
-                            link = Urls.first(pasted) ?: pasted.trim()
-                        }
-                    },
-                    modifier = Modifier.weight(1f).height(Tokens.Button.dp),
-                    contentPadding = PaddingValues(horizontal = Tokens.Space4.dp, vertical = 0.dp),
-                    shape = RoundedCornerShape(Tokens.Radius12.dp)
-                ) { Text("Paste", fontSize = 12.sp, maxLines = 1) }
-                OutlinedButton(
-                    onClick = {
-                        Haptics.tap(view)
-                        scanning = true
-                    },
-                    modifier = Modifier.weight(1f).height(Tokens.Button.dp),
-                    contentPadding = PaddingValues(horizontal = Tokens.Space4.dp, vertical = 0.dp),
-                    shape = RoundedCornerShape(Tokens.Radius12.dp)
-                ) { Text("Scan QR", fontSize = 12.sp, maxLines = 1) }
-                OutlinedButton(
-                    onClick = {
-                        Haptics.tap(view)
-                        onOpenBrowser()
-                    },
-                    modifier = Modifier.weight(1f).height(Tokens.Button.dp),
-                    contentPadding = PaddingValues(horizontal = Tokens.Space4.dp, vertical = 0.dp),
-                    shape = RoundedCornerShape(Tokens.Radius12.dp)
-                ) { Text("Browser", fontSize = 12.sp, maxLines = 1) }
-                OutlinedButton(
-                    onClick = {
-                        Haptics.tap(view)
-                        folderPicker.launch(null)
-                    },
-                    modifier = Modifier.weight(1f).height(Tokens.Button.dp),
-                    contentPadding = PaddingValues(horizontal = Tokens.Space4.dp, vertical = 0.dp),
-                    shape = RoundedCornerShape(Tokens.Radius12.dp)
-                ) { Text("Folder", fontSize = 12.sp, maxLines = 1) }
+                HomeShortcut(R.drawable.ic_paste_24, "Paste") {
+                    Haptics.tap(view)
+                    val pasted = clipboard.getText()?.text
+                    if (!pasted.isNullOrBlank()) {
+                        link = Urls.first(pasted) ?: pasted.trim()
+                    }
+                }
+                HomeShortcut(R.drawable.ic_qr_24, "Scan QR") {
+                    Haptics.tap(view)
+                    scanning = true
+                }
+                HomeShortcut(R.drawable.ic_browser_24, "Browser") {
+                    Haptics.tap(view)
+                    onOpenBrowser()
+                }
+                HomeShortcut(R.drawable.ic_folder_24, "Folder") {
+                    Haptics.tap(view)
+                    folderPicker.launch(null)
+                }
+            }
+            if (folderNote != null) {
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                Text(folderNote.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
             if (showFab) {
-                Spacer(Modifier.height(Tokens.Space8.dp))
+                Spacer(Modifier.height(Tokens.Space12.dp))
                 OutlinedButton(
                     onClick = fabAction,
                     modifier = Modifier.fillMaxWidth().height(Tokens.Button.dp),
                     contentPadding = PaddingValues(horizontal = Tokens.Space8.dp, vertical = 0.dp),
-                    shape = RoundedCornerShape(Tokens.Radius12.dp)
+                    shape = RoundedCornerShape(Tokens.Radius16.dp)
                 ) { Text("Download copied link", fontSize = 13.sp, maxLines = 1) }
             }
-            folderNote?.let { note ->
-                Spacer(Modifier.height(Tokens.Space4.dp))
-                Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(Tokens.Space12.dp))
+            Spacer(Modifier.height(Tokens.Space16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(
                     selected = mode == Mode.VIDEO,
@@ -690,7 +677,7 @@ fun HomeScreen(
                     Text("Format: $label")
                 }
             }
-            Spacer(Modifier.height(Tokens.Space20.dp))
+            Spacer(Modifier.height(Tokens.Space24.dp))
             QuickStatsRow(active = activeDownloads, done = doneTasks.size, free = homeFree?.let { Files.human(it) })
             if (recentDownloads.isNotEmpty()) {
                 Spacer(Modifier.height(Tokens.Space16.dp))
@@ -709,6 +696,91 @@ fun HomeScreen(
             Spacer(Modifier.height(Tokens.Space24.dp))
         }
 
+    }
+}
+
+/** The big rounded search pill at the top of Home: paste, type or edit the link here. */
+@Composable
+private fun HomeSearchPill(value: String, onValue: (String) -> Unit, onClear: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+        shape = RoundedCornerShape(Tokens.Radius28.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        tonalElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Tokens.Space16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(Tokens.Icon20.dp)
+            )
+            Spacer(Modifier.width(Tokens.Space12.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = "Paste a link",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 15.sp,
+                        maxLines = 1
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValue,
+                    singleLine = true,
+                    textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (value.isNotEmpty()) {
+                IconButton(onClick = onClear) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "Clear",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(Tokens.Icon20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A circular shortcut: the icon sits in a round teal-tinted button with its name under it. */
+@Composable
+private fun HomeShortcut(icon: Int, label: String, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(72.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(Tokens.Icon24.dp)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
