@@ -69,12 +69,36 @@ class RedirectGuardTest {
     }
 
     @Test
-    fun sameSiteNavigationIsAlwaysAllowed() {
-        val d = RedirectGuard.decide(
+    fun automaticSameSiteNavigationAsksAndNeverMovesOnItsOwn() {
+        val ask = RedirectGuard.decide(
+            req(from = "https://site.com/a", to = "https://www.site.com/b", source = NavSource.SCRIPT_LOCATION, mode = GuardMode.ASK)
+        )
+        assertEquals(GuardVerdict.ASK, ask.verdict)
+        assertTrue(ask.reason.contains("redirect"))
+        val strict = RedirectGuard.decide(
             req(from = "https://site.com/a", to = "https://www.site.com/b", source = NavSource.SCRIPT_LOCATION, mode = GuardMode.STRICT)
         )
-        assertEquals(GuardVerdict.ALLOW, d.verdict)
-        assertEquals("same site", d.reason)
+        assertEquals(GuardVerdict.BLOCK, strict.verdict)
+        val allow = RedirectGuard.decide(
+            req(from = "https://site.com/a", to = "https://www.site.com/b", source = NavSource.SCRIPT_LOCATION, mode = GuardMode.ALLOW)
+        )
+        assertEquals(GuardVerdict.ALLOW, allow.verdict)
+        val tap = RedirectGuard.decide(
+            req(from = "https://site.com/a", to = "https://www.site.com/b", source = NavSource.USER_TAP, gesture = true, mode = GuardMode.STRICT)
+        )
+        assertEquals(GuardVerdict.ALLOW, tap.verdict)
+    }
+
+    @Test
+    fun everyAutomaticRedirectAsksEvenToATrustedLookingSameSitePath() {
+        val meta = RedirectGuard.decide(
+            req(from = "https://site.com/a", to = "https://site.com/b", source = NavSource.META_REFRESH, mode = GuardMode.ASK)
+        )
+        assertEquals(GuardVerdict.ASK, meta.verdict)
+        val http = RedirectGuard.decide(
+            req(from = "https://site.com/a", to = "https://site.com/b", source = NavSource.HTTP_REDIRECT, mode = GuardMode.ASK)
+        )
+        assertEquals(GuardVerdict.ASK, http.verdict)
     }
 
     @Test

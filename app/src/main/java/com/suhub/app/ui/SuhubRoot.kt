@@ -100,6 +100,11 @@ fun SuhubRoot() {
     val activeDownloads = (queueState.tasks + browserQueueState.tasks)
         .count { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
     var downloadsLane by rememberSaveable { mutableStateOf(Lane.APP.id) }
+    val downloadBanner by com.suhub.app.browser.DownloadFeed.banner.collectAsState()
+    LaunchedEffect(downloadBanner?.taskId) {
+        // A browser download opens the browser lane so its row is visible in Downloads.
+        if (downloadBanner != null) downloadsLane = Lane.BROWSER.id
+    }
     val shared by ShareHandoff.pending.collectAsState()
     val viewUrl by ShareHandoff.view.collectAsState()
     fun switchTab(next: Int) {
@@ -204,7 +209,10 @@ fun SuhubRoot() {
                             lane = Lane.of(downloadsLane),
                             onLaneChange = { downloadsLane = it.id }
                         )
-                        2 -> BrowserScreen(browserController) { index -> switchTab(index) }
+                        2 -> BrowserScreen(browserController) { index ->
+                            if (index == 1) downloadsLane = Lane.BROWSER.id
+                            switchTab(index)
+                        }
                         3 -> LibraryScreen(
                             onPlay = playNow,
                             onGoHome = { switchTab(0) },

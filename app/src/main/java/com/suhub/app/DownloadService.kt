@@ -34,6 +34,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Runs downloads for both download systems in the background: the app lane (yt-dlp) and the
@@ -47,6 +49,8 @@ class DownloadService : Service() {
 
     private var scope: CoroutineScope? = null
     private var loop: Job? = null
+    private val pumpActive = AtomicBoolean(false)
+    private val pendingStarts = AtomicInteger(0)
 
     private val running: MutableSet<String> = Collections.synchronizedSet(mutableSetOf<String>())
     private val connections = ConcurrentHashMap<String, HttpURLConnection>()
@@ -116,8 +120,9 @@ class DownloadService : Service() {
         }
 
         goForeground()
-        if (loop?.isActive != true) {
-            loop = scope?.launch { runLoop() }
+        pendingStarts.incrementAndGet()
+        if (pumpActive.compareAndSet(false, true)) {
+            loop = scope?.launch { pump() }
         }
         return START_NOT_STICKY
     }
@@ -127,16 +132,33 @@ class DownloadService : Service() {
         scope?.cancel()
     }
 
-    private suspend fun runLoop() {
-        Queues.initAll(applicationContext)
+    /**
+     * Runs the workers for every lane, then looks again for queued work. A start that arrives
+     * while the workers are exiting is never lost: the pump either loops again or a fresh one
+     * starts once this one has let go of the active flag.
+     */
+    private suspend fun pump() {
         try {
-            coroutineScope {
-                for (lane in Queues.all()) {
-                    repeat(lane.parallel) { launch { worker(lane) } }
+            while (true) {
+                pendingStarts.set(0)
+                Queues.initAll(applicationContext)
+                coroutineScope {
+                    for (lane in Queues.all()) {
+                        repeat(lane.parallel) { launch { worker(lane) } }
+                    }
                 }
+                val moreWork = Queues.all().any { q ->
+                    !q.isPaused() && q.snapshot().tasks.any { it.status == TaskStatus.QUEUED }
+                }
+                if (!moreWork && pendingStarts.get() <= 0) break
             }
         } finally {
-            finishUp()
+            pumpActive.set(false)
+            if (pendingStarts.getAndSet(0) > 0 && pumpActive.compareAndSet(false, true)) {
+                loop = scope?.launch { pump() }
+            } else {
+                finishUp()
+            }
         }
     }
 
@@ -387,7 +409,7 @@ class DownloadService : Service() {
             }
 
             // Legacy auto tags unwrap onto their Suhub route only; a browser task never reaches yt-dlp.
-            val route = RouteCodec.route(task.formatId)
+            val route = RouteCodec.routeFor(task.lane, task.formatId)
             if (route == RouteCodec.Route.HLS || route == RouteCodec.Route.PAIR ||
                 route == RouteCodec.Route.DASH || route == RouteCodec.Route.DIRECT
             ) {

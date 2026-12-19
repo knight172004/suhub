@@ -34,8 +34,11 @@ object PreviewReader {
      */
     fun isPlaylistUrl(url: String): Boolean {
         val lower = url.trim().lowercase(Locale.US)
+        // A watch, shorts or youtu.be link is one video even when it carries a list= parameter.
+        if (lower.contains("youtube.com/watch") || lower.contains("youtu.be/") ||
+            lower.contains("youtube.com/shorts/") || lower.contains("youtube.com/live/")
+        ) return false
         if (lower.contains("list=")) return true
-        val path = lower.substringAfter("://").substringAfter('/', "")
         return lower.contains("/playlist") || lower.contains("/channel/") || lower.contains("/@") ||
             lower.contains("/c/") || lower.contains("/user/") || lower.contains("/results") ||
             lower.contains("/feed/") || lower.contains("/videos")
@@ -45,10 +48,13 @@ object PreviewReader {
     fun probeArgs(url: String): List<String> {
         val args = ArrayList<String>()
         args.add("-J")
-        if (isPlaylistUrl(url)) args.add("--flat-playlist")
+        if (isPlaylistUrl(url)) args.add("--flat-playlist") else args.add("--no-playlist")
         args.add("--no-warnings")
         return args
     }
+
+    /** Full format extraction options: the same single-video rules as the probe. */
+    fun formatArgs(url: String): List<String> = probeArgs(url)
 
     /** The first real engine error line, without the ERROR: prefix, for the format sheet. */
     fun errorLine(raw: String?): String {
@@ -74,8 +80,7 @@ object PreviewReader {
     fun formats(context: Context, url: String): FormatProbe {
         return try {
             val request = YoutubeDLRequest(url)
-            request.addOption("-J")
-            request.addOption("--no-warnings")
+            for (option in formatArgs(url)) request.addOption(option)
             request.addOption("--user-agent", USER_AGENT)
             val response = YoutubeDL.getInstance().execute(request, null, null)
             val out = response.out ?: ""
@@ -108,7 +113,8 @@ object PreviewReader {
 
     fun parse(url: String, json: String): Preview? {
         var root = JSONObject(json)
-        if (!root.has("formats") && root.has("entries")) {
+        val hasFormats = (root.optJSONArray("formats")?.length() ?: 0) > 0
+        if (!hasFormats && root.has("entries")) {
             val entries = root.optJSONArray("entries")
             val first = if (entries != null && entries.length() > 0) entries.optJSONObject(0) else null
             if (first != null) root = first

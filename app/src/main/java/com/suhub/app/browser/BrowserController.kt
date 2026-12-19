@@ -59,6 +59,9 @@ private class TabGuard {
     var lastTapAt: Long = 0L
     var lastPopupUrl: String = ""
     var lastPopupAt: Long = 0L
+    var approvedUrl: String = ""
+    var approvedWildcard: Boolean = false
+    var approvedAt: Long = 0L
     val pending = ArrayList<PendingNav>()
     val chain = ArrayDeque<ChainHop>()
 }
@@ -435,6 +438,11 @@ class BrowserController(private val context: Context) : BrowserHost {
                 tab.loading = true
                 tab.title = ""
             }
+            // A new page drops the previous tap hint so a redirect after load stays automatic.
+            guardStates[tab.id]?.let { g ->
+                g.lastTapUrl = ""
+                g.lastTapAt = 0L
+            }
             noteHistory(tab, url)
             tab.canGoBack = canBack || tab.historyIndex > 0
             tab.canGoForward = canForward || tab.historyIndex < tab.history.size - 1
@@ -619,12 +627,70 @@ class BrowserController(private val context: Context) : BrowserHost {
         if (hasGesture) return NavSource.USER_TAP
         val pending = pendingSource(state, toUrl, now)
         if (pending != null) return pending
-        if (state.lastTapAt > 0 && now - state.lastTapAt <= 1200L &&
-            (state.lastTapUrl == toUrl || RedirectGuard.isSameSite(state.lastTapUrl, toUrl))
-        ) {
+        // Only the exact link the user tapped counts as a tap. A redirect that fires right after
+        // a tap (or right after a page loads) stays automatic and goes to the guard.
+        if (state.lastTapAt > 0 && now - state.lastTapAt <= 900L && sameNavigation(state.lastTapUrl, toUrl)) {
             return NavSource.USER_TAP
         }
         return NavSource.HTTP_REDIRECT
+    }
+
+    private fun sameNavigation(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b) return true
+        val ka = BrowserUrl.pageKey(a)
+        val kb = BrowserUrl.pageKey(b)
+        return ka.isNotBlank() && ka == kb
+    }
+
+    private fun approveNext(tabId: String, url: String, wildcard: Boolean = false) {
+        val state = guardStateById(tabId) ?: return
+        state.approvedUrl = url
+        state.approvedWildcard = wildcard
+        state.approvedAt = System.currentTimeMillis()
+    }
+
+    private fun takeApproved(tabId: String, url: String): Boolean {
+        val state = guardStateById(tabId) ?: return false
+        val now = System.currentTimeMillis()
+        if (state.approvedAt <= 0L || now - state.approvedAt > 15_000L) return false
+        val ok = state.approvedWildcard || sameNavigation(state.approvedUrl, url)
+        if (ok) {
+            state.approvedWildcard = false
+            state.approvedUrl = ""
+            state.approvedAt = 0L
+        }
+        return ok
+    }
+
+    private fun guardStateById(tabId: String): TabGuard? =
+        if (tabId.isEmpty()) null else guardStates.getOrPut(tabId) { TabGuard() }
+
+    /**
+     * Catches a navigation that reached the WebView without passing shouldOverrideUrlLoading
+     * (a server redirect, a script location change or a meta refresh). Nothing changes on screen
+     * until the guard has decided, and Ask mode waits for the user's answer.
+     */
+    override fun guardPageStart(tab: BrowserTab, url: String): Boolean {
+        if (!BrowserUrl.isHttp(url)) return false
+        if (takeApproved(tab.id, url)) return false
+        if (prompts.containsKey(tab.id)) return true
+        val intercepted = guardNavigation(tab, url, false)
+        if (intercepted) {
+            val web = views[tab.id]
+            val original = tab.url
+            if (web != null) {
+                try {
+                    web.stopLoading()
+                } catch (_: Throwable) {
+                }
+                if (!original.isNullOrBlank() && BrowserUrl.isHttp(original) && original != url) {
+                    approveNext(tab.id, original)
+                    web.loadUrl(original)
+                }
+            }
+        }
+        return intercepted
     }
 
     override fun guardPromptOpen(tab: BrowserTab): Boolean = prompts.containsKey(tab.id)
@@ -669,6 +735,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         when (decision.verdict) {
             GuardVerdict.ALLOW -> {
                 recordHop(state, toUrl, source)
+                approveNext(tab.id, toUrl)
                 return false
             }
             GuardVerdict.ASK -> {
@@ -825,6 +892,7 @@ class BrowserController(private val context: Context) : BrowserHost {
     private fun loadAccepted(tab: BrowserTab, url: String) {
         if (!BrowserUrl.isHttp(url)) return
         val web = views[tab.id] ?: ensureView(tab)
+        approveNext(tab.id, url)
         applySettings(web, url)
         pageUrls[tab.id] = url
         tab.showHome = false
@@ -1077,7 +1145,10 @@ class BrowserController(private val context: Context) : BrowserHost {
             val url = pageUrls[id] ?: tab.url
             if (BrowserUrl.hostOf(url) == clean) {
                 applySettings(web, url)
-                if (id == activeId && tab.url != null) web.reload()
+                if (id == activeId && tab.url != null) {
+                    approveNext(id, "", wildcard = true)
+                    web.reload()
+                }
             }
         }
         dataVersion += 1
@@ -1089,7 +1160,10 @@ class BrowserController(private val context: Context) : BrowserHost {
             applySettings(web, pageUrls[id] ?: tab?.url)
         }
         activeTab()?.let { tab ->
-            if (tab.url != null) views[tab.id]?.reload()
+            if (tab.url != null) {
+                approveNext(tab.id, "", wildcard = true)
+                views[tab.id]?.reload()
+            }
         }
     }
 
@@ -1181,6 +1255,7 @@ class BrowserController(private val context: Context) : BrowserHost {
                     val web = views[tab.id]
                     if (web != null) {
                         approvedOnce.add(url)
+                        approveNext(tab.id, url)
                         tab.showHome = false
                         tab.loading = true
                         web.loadUrl(url)
@@ -1282,6 +1357,7 @@ class BrowserController(private val context: Context) : BrowserHost {
             tab.showHome = false
             noteHistory(tab, url)
             val web = ensureView(tab)
+            approveNext(tab.id, url)
             applySettings(web, url)
             web.loadUrl(url)
         } else {
@@ -1320,6 +1396,7 @@ class BrowserController(private val context: Context) : BrowserHost {
                     )
                 }
                 tab.loading = true
+                approveNext(tab.id, url)
                 web.loadUrl(url)
             }
         }
@@ -1535,6 +1612,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         markUsed(tab)
         tab.needsReload = false
         val web = ensureView(tab)
+        approveNext(tab.id, url)
         applySettings(web, url)
         syncVisibility()
         web.loadUrl(url)
@@ -1561,6 +1639,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         markUsed(tab)
         tab.needsReload = false
         val web = ensureView(tab)
+        approveNext(tab.id, url)
         applySettings(web, url)
         syncVisibility()
         web.loadUrl(url)
@@ -1577,6 +1656,7 @@ class BrowserController(private val context: Context) : BrowserHost {
             BackAction.GO_BACK -> {
                 if (web != null && web.canGoBack()) {
                     tab.canGoBack = true
+                    approveNext(tab.id, "", wildcard = true)
                     web.goBack()
                     web.post { refreshNav(tab) }
                     main.postDelayed({ backGuard.settle() }, 1000L)
@@ -1626,6 +1706,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         val canForward = web.canGoForward() || tab.historyIndex < tab.history.size - 1
         if (!BrowserBack.forwardAllowed(tab.showHome, hasPage, canForward)) return
         if (web.canGoForward()) {
+            approveNext(tab.id, "", wildcard = true)
             web.goForward()
             web.post { refreshNav(tab) }
         } else if (tab.historyIndex in 0 until tab.history.size - 1) {
@@ -1641,6 +1722,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         } ?: return
         tab.loading = true
         if (url != null) applySettings(web, url)
+        approveNext(tab.id, "", wildcard = true)
         web.reload()
     }
 
@@ -1699,7 +1781,13 @@ class BrowserController(private val context: Context) : BrowserHost {
         val active = activeTab()
         val showWeb = active != null && active.url != null && !active.showHome && attached
         views.forEach { (id, web) ->
-            web.visibility = if (showWeb && id == activeId) View.VISIBLE else View.GONE
+            val visible = showWeb && id == activeId
+            web.visibility = if (visible) View.VISIBLE else View.GONE
+            // A hidden tab must not keep rendering or running its timers in the background.
+            try {
+                if (visible) web.onResume() else web.onPause()
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -1974,7 +2062,9 @@ class BrowserController(private val context: Context) : BrowserHost {
     }
 
     fun downloadAllMedia(tab: BrowserTab) {
-        BrowserDownloads.batch(app, tab, tab.media, uaOf(tab)) { msg -> showNotice(msg) }
+        val variantsOf = MediaDetector.resources.value.associate { r -> r.url to r.variants.map { v -> v.url } }
+        val visible = MediaClassifier.withoutVariantChildren(tab.media, variantsOf)
+        BrowserDownloads.batch(app, tab, visible, uaOf(tab)) { msg -> showNotice(msg) }
     }
 
     fun saveImages(tab: BrowserTab, urls: List<String>) {

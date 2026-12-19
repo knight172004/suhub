@@ -135,6 +135,36 @@ object MediaClassifier {
         return existing + item
     }
 
+    /** Host plus path, so the same media with a different query token matches. */
+    fun mediaKey(url: String): String =
+        BrowserUrl.hostOf(url).lowercase(Locale.US) + pathOf(url).lowercase(Locale.US)
+
+    /**
+     * Drops a child playlist (index-v1-a1.m3u8) when the master playlist that lists it is also in
+     * the list, so one stream shows as one row. A child with no master present stays.
+     */
+    fun withoutVariantChildren(items: List<MediaItem>, variantsOf: Map<String, List<String>>): List<MediaItem> {
+        if (items.size <= 1 || variantsOf.isEmpty()) return items
+        val present = items.map { mediaKey(it.url) }.toSet()
+        val masters = variantsOf.filterKeys { mediaKey(it) in present }
+        val masterKeys = masters.keys.map { mediaKey(it) }.toSet()
+        val children = masters.values.flatten().map { mediaKey(it) }.toSet()
+        return items.filterNot { it.kind == MediaKind.HLS && mediaKey(it.url) in children && mediaKey(it.url) !in masterKeys }
+    }
+
+    /** Same collapse for the engine's detected resources, keyed by each resource's own variants. */
+    fun withoutVariantChildResources(resources: List<DetectedResource>): List<DetectedResource> {
+        if (resources.size <= 1) return resources
+        val present = resources.map { mediaKey(it.url) }.toSet()
+        val masters = resources.filter { it.variants.isNotEmpty() && mediaKey(it.url) in present }
+        val masterKeys = masters.map { mediaKey(it.url) }.toSet()
+        val children = masters.flatMap { r -> r.variants.map { mediaKey(it.url) } }.toSet()
+        return resources.filterNot {
+            (it.kind == ResourceKind.VIDEO || it.kind == ResourceKind.AUDIO) &&
+                mediaKey(it.url) in children && mediaKey(it.url) !in masterKeys
+        }
+    }
+
     fun isDirectFile(url: String, contentDisposition: String?): Boolean {
         if (isHlsSegment(url)) return false
         if (extensionOf(url) in directExts) return true

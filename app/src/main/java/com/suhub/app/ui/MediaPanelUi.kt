@@ -85,7 +85,8 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
         siteHost.isBlank() || SitePerms.detect(context, siteHost)
     }
     val siteList = remember(all, siteHost) {
-        if (siteHost.isBlank()) all else all.filter { it.siteHost == siteHost }
+        val scoped = if (siteHost.isBlank()) all else all.filter { it.siteHost == siteHost }
+        com.suhub.app.browser.MediaClassifier.withoutVariantChildResources(scoped)
     }
     val visible = remember(siteList, kindFilter) {
         val filtered = if (kindFilter == null) siteList else siteList.filter { it.kind == kindFilter }

@@ -64,4 +64,37 @@ class LaneTest {
         assertEquals(2, Lane.APP.parallel)
         assertEquals(2, Lane.BROWSER.parallel)
     }
+
+    @Test
+    fun browserLaneNeverTakesTheYtdlpRoute() {
+        assertEquals(RouteCodec.Route.HLS, RouteCodec.routeFor(Lane.BROWSER, RouteCodec.hls()))
+        assertEquals(RouteCodec.Route.DIRECT, RouteCodec.routeFor(Lane.BROWSER, RouteCodec.DIRECT))
+        assertEquals(RouteCodec.Route.UNSUPPORTED, RouteCodec.routeFor(Lane.BROWSER, RouteCodec.ytdlp("137+140")))
+        assertEquals(RouteCodec.Route.UNSUPPORTED, RouteCodec.routeFor(Lane.BROWSER, null))
+        assertEquals(RouteCodec.Route.UNSUPPORTED, RouteCodec.routeFor(Lane.BROWSER, ""))
+        assertEquals(RouteCodec.Route.YTDLP, RouteCodec.routeFor(Lane.APP, RouteCodec.ytdlp("137+140")))
+        assertEquals(RouteCodec.Route.YTDLP, RouteCodec.routeFor(Lane.APP, null))
+    }
+
+    @Test
+    fun aBrowserTaskStaysInTheBrowserLaneWithItsEngineTagAfterARestart() {
+        val state = QueueState(
+            tasks = listOf(
+                Task(
+                    id = "b",
+                    url = "https://cdn.test/index-v1-a1.m3u8",
+                    mode = Mode.VIDEO,
+                    lane = Lane.BROWSER,
+                    formatId = RouteCodec.hls("")
+                )
+            )
+        )
+        val restored = QueueCodec.decode(QueueCodec.encode(state))
+        val task = restored.tasks.single()
+        assertEquals(Lane.BROWSER, task.lane)
+        assertEquals(RouteCodec.Route.HLS, RouteCodec.routeFor(task.lane, task.formatId))
+        val (claimedState, claimed) = restored.claimNext()
+        assertEquals("b", claimed?.id)
+        assertEquals(1, claimedState.runningCount())
+    }
 }

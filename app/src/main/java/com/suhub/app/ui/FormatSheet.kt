@@ -86,12 +86,30 @@ fun FormatSheet(
                         Spacer(Modifier.height(Tokens.Space8.dp))
                         OutlinedButton(
                             onClick = onRetry,
-                            modifier = Modifier.height(Tokens.Button.dp)
+                            modifier = Modifier.height(Tokens.ButtonCompact.dp)
                         ) { Text("Retry") }
                     }
                 } else if (videos.isEmpty()) {
-                    Text("No video formats", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No video formats were returned", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (onRetry != null) {
+                        Spacer(Modifier.height(Tokens.Space8.dp))
+                        OutlinedButton(
+                            onClick = onRetry,
+                            modifier = Modifier.height(Tokens.ButtonCompact.dp)
+                        ) { Text("Retry") }
+                    }
                 } else {
+                    if (!formatError.isNullOrBlank()) {
+                        Text(formatError ?: "", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                        if (onRetry != null) {
+                            Spacer(Modifier.height(Tokens.Space4.dp))
+                            OutlinedButton(
+                                onClick = onRetry,
+                                modifier = Modifier.height(Tokens.ButtonCompact.dp)
+                            ) { Text("Retry") }
+                        }
+                        Spacer(Modifier.height(Tokens.Space8.dp))
+                    }
                     videos.forEach { option ->
                         FormatRow(
                             option = option,

@@ -12,16 +12,19 @@ class PreviewProbeTest {
         val args = PreviewReader.probeArgs("https://www.youtube.com/watch?v=abc123")
         assertTrue(args.contains("-J"))
         assertFalse(args.contains("--flat-playlist"))
+        assertTrue(args.contains("--no-playlist"))
         assertFalse(PreviewReader.isPlaylistUrl("https://www.youtube.com/watch?v=abc123"))
         assertFalse(PreviewReader.isPlaylistUrl("https://youtu.be/abc123"))
+        assertFalse(PreviewReader.isPlaylistUrl("https://www.youtube.com/watch?v=abc123&list=PL123"))
     }
 
     @Test
     fun playlistAndChannelLinksStayFlat() {
         assertTrue(PreviewReader.isPlaylistUrl("https://www.youtube.com/playlist?list=PL123"))
-        assertTrue(PreviewReader.isPlaylistUrl("https://www.youtube.com/watch?v=abc&list=PL123"))
         assertTrue(PreviewReader.isPlaylistUrl("https://www.youtube.com/@channel/videos"))
         assertTrue(PreviewReader.probeArgs("https://www.youtube.com/playlist?list=PL123").contains("--flat-playlist"))
+        assertFalse(PreviewReader.formatArgs("https://www.youtube.com/watch?v=abc123").contains("--flat-playlist"))
+        assertTrue(PreviewReader.formatArgs("https://www.youtube.com/watch?v=abc123").contains("--no-playlist"))
     }
 
     @Test
@@ -66,5 +69,13 @@ class PreviewProbeTest {
         assertTrue(preview!!.formats.isEmpty())
         assertTrue(MediaFormats.video(preview.formats).isEmpty())
         assertTrue(MediaFormats.audio(preview.formats).isEmpty())
+    }
+
+    @Test
+    fun entriesFallbackCarriesFormatsWhenTheRootHasNone() {
+        val json = """{"entries":[{"title":"Clip","formats":[{"format_id":"18","ext":"mp4","vcodec":"avc1","acodec":"mp4a","height":360}]}]}"""
+        val preview = PreviewReader.parse("https://www.youtube.com/watch?v=abc123", json)
+        assertTrue(preview != null)
+        assertEquals(listOf("18"), MediaFormats.video(preview!!.formats).map { it.id })
     }
 }

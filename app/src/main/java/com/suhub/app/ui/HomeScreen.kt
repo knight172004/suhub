@@ -241,6 +241,7 @@ fun HomeScreen(
         sheetOpen = false
         if (!valid || engineState !is EngineState.Ready) return@LaunchedEffect
         loading = true
+        formatsLoading = true
         launch {
             val fast = withContext(Dispatchers.IO) { fastPreview(clean) }
             if (fast != null && preview == null) {
@@ -254,9 +255,7 @@ fun HomeScreen(
                 is LinkProbeResult.Single -> {
                     var p = result.preview
                     if (p.formats.isEmpty()) {
-                        formatsLoading = true
                         val probe = withContext(Dispatchers.IO) { PreviewReader.formats(app, clean) }
-                        formatsLoading = false
                         if (probe.error.isNotBlank()) {
                             formatError = probe.error
                         } else {

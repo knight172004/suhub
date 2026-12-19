@@ -97,6 +97,16 @@ object RouteCodec {
         }
     }
 
+    /**
+     * The route a task may take in its lane: the browser lane never reaches yt-dlp, even if a
+     * row somehow carries an empty or app-engine format id.
+     */
+    fun routeFor(lane: Lane, formatId: String?): Route {
+        val r = route(formatId)
+        if (lane == Lane.BROWSER && r == Route.YTDLP) return Route.UNSUPPORTED
+        return r
+    }
+
     fun isHls(formatId: String?): Boolean = tag(formatId) == HLS
     fun isPair(formatId: String?): Boolean = tag(formatId) == PAIR
     fun isDash(formatId: String?): Boolean = tag(formatId) == DASH

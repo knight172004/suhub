@@ -180,12 +180,6 @@ object RedirectGuard {
         if (req.rule == GuardRuleAction.ALLOW) return base.copy(reason = "site rule allows")
 
         val sameSite = isSameSite(req.fromUrl, req.toUrl)
-        if (req.kind == GuardKind.REDIRECT) {
-            if (sameSite) return base.copy(reason = "same site")
-            if (isTrustedFlow(req.toUrl) && !isSuspiciousHost(destHost, req.blockedHosts)) {
-                return base.copy(reason = "login or payment")
-            }
-        }
 
         if (req.kind == GuardKind.POPUP) {
             if (req.mode == GuardMode.ALLOW) return base.copy(reason = "mode allows")
@@ -196,6 +190,11 @@ object RedirectGuard {
                 return base.copy(GuardVerdict.BLOCK, reason = if (suspicious) "suspicious pop-up" else "automatic pop-up")
             }
             return base.copy(GuardVerdict.ASK, reason = if (suspicious) "suspicious pop-up" else "automatic pop-up")
+        }
+
+        // A login or payment destination the user deliberately reached stays allowed.
+        if (isTrustedFlow(req.toUrl) && !isSuspiciousHost(destHost, req.blockedHosts)) {
+            return base.copy(reason = "login or payment")
         }
 
         val gestureNavigation = req.source == NavSource.USER_TAP || req.userGesture
@@ -212,7 +211,9 @@ object RedirectGuard {
 
         if (req.mode == GuardMode.ALLOW) return base.copy(reason = "mode allows")
 
-        val suspicious = isSuspiciousHost(destHost, req.blockedHosts) ||
+        // Every automatic navigation asks in Ask mode, same site included: nothing moves on its
+        // own before the user answers. Strict blocks it outright.
+        val suspicious = !sameSite || isSuspiciousHost(destHost, req.blockedHosts) ||
             chainSuspicious(req.chain, req.now) ||
             req.source == NavSource.META_REFRESH ||
             req.source == NavSource.SCRIPT_LOCATION ||
@@ -223,7 +224,6 @@ object RedirectGuard {
             return base.copy(GuardVerdict.BLOCK, reason = "automatic redirect")
         }
 
-        // Ask mode: every cross-domain automatic navigation asks.
         return base.copy(GuardVerdict.ASK, reason = if (suspicious) "suspicious redirect" else "automatic redirect")
     }
 }

@@ -16,6 +16,7 @@ interface BrowserHost {
     fun pageUrlOf(tab: BrowserTab): String
     fun setPageUrl(tab: BrowserTab, url: String)
     fun guardNavigation(tab: BrowserTab, toUrl: String, hasGesture: Boolean): Boolean
+    fun guardPageStart(tab: BrowserTab, url: String): Boolean
     fun maybeDownload(tab: BrowserTab, url: String, userAgent: String, gesture: Boolean): Boolean
     fun guardPromptOpen(tab: BrowserTab): Boolean
     fun onPageStartedUi(tab: BrowserTab, url: String, canBack: Boolean, canForward: Boolean)
@@ -39,7 +40,8 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         if (!BrowserUrl.isHttp(url)) return null
         val tab = hostTab(request)
         val pageUrl = tab?.let { host.pageUrlOf(it) } ?: ""
-        if (tab != null) {
+        val imageRequest = isImageRequest(request, url)
+        if (tab != null && !imageRequest) {
             MediaClassifier.itemFor(url, pageUrl)?.let { item -> host.onMediaFound(tab, item, pageUrl) }
             try {
                 MediaDetector.onRequest(
@@ -59,7 +61,7 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         val pageHost = BrowserUrl.hostOf(pageUrl)
         if ((Prefs.imagesBlockedAll(host.appContext) ||
                 (pageHost.isNotEmpty() && !SitePerms.images(host.appContext, pageHost))) &&
-            isImageRequest(request, url)
+            imageRequest
         ) {
             return empty()
         }
@@ -100,9 +102,12 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         val accept = header(request.requestHeaders, "Accept")?.lowercase(Locale.US) ?: ""
         if (accept.startsWith("image/")) return true
         val path = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
-        return path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
+        if (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
             path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".bmp") ||
             path.endsWith(".svg") || path.endsWith(".ico") || path.endsWith(".avif")
+        ) return true
+        val dest = request.requestHeaders?.entries?.firstOrNull { it.key.equals("Sec-Fetch-Dest", ignoreCase = true) }?.value
+        return dest.equals("image", ignoreCase = true)
     }
 
     private var activeTab: BrowserTab? = null
@@ -141,6 +146,15 @@ class BrowserClient(private val host: BrowserHost) : WebViewClient() {
         super.onPageStarted(view, url, favicon)
         val tab = activeTab ?: return
         if (url == null || !BrowserUrl.isHttp(url)) return
+        // Catch-all guard: a redirect that skipped shouldOverrideUrlLoading is stopped before
+        // it changes the page and waits for the user's choice in Ask mode.
+        if (host.guardPageStart(tab, url)) {
+            try {
+                view?.stopLoading()
+            } catch (_: Throwable) {
+            }
+            return
+        }
         host.setPageUrl(tab, url)
         host.applySiteSettings(view, url)
         host.onPageStartedUi(tab, url, view?.canGoBack() ?: false, view?.canGoForward() ?: false)

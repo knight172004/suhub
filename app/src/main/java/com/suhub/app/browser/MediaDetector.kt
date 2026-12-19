@@ -902,12 +902,14 @@ object MediaDetector {
         authHeaders: String,
         userAgent: String
     ): FreshSession {
-        val res = _resources.value.firstOrNull { it.url == url }
-            ?: _resources.value.firstOrNull {
-                it.referer == pageUrl && it.groupKey.isNotBlank() &&
-                    it.groupKey == MediaDetect.groupKey(url) && it.downloadable
-            }
-        val target = res?.url?.takeIf { BrowserUrl.isHttp(it) } ?: url
+        val exact = _resources.value.firstOrNull { it.url == url }
+        val res = exact ?: _resources.value.firstOrNull {
+            it.referer == pageUrl && it.groupKey.isNotBlank() &&
+                it.groupKey == MediaDetect.groupKey(url) && it.downloadable
+        }
+        // Only an exact resource keeps its own URL; a group sibling supplies the session, never
+        // replaces the chosen variant link with the master playlist.
+        val target = exact?.url?.takeIf { BrowserUrl.isHttp(it) } ?: url
         val page = res?.pageUrl?.ifBlank { pageUrl } ?: pageUrl
         val jar = cookieJarFor(target, page)
         val oldCookieOk = HeaderScope.cookieFor(cookieHost, target, cookie).isNotBlank()
@@ -1073,6 +1075,7 @@ object MediaDetector {
         if (fresh.isNotEmpty()) {
             BrowserQueue.addAll(fresh)
             DownloadService.start(context)
+            DownloadFeed.started(fresh.first())
         }
         return QueueOutcome(fresh.size, tasks.size - fresh.size, refused, refusedReason)
     }

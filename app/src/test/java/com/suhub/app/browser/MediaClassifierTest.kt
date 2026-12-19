@@ -73,6 +73,25 @@ class MediaClassifierTest {
     }
 
     @Test
+    fun collapsesChildPlaylistWhenItsMasterIsAlsoListed() {
+        val page = "https://site.test/watch"
+        val master = MediaClassifier.itemFor("https://cdn.test/hls/master.m3u8", page)!!
+        val child = MediaClassifier.itemFor("https://cdn.test/hls/index-v1-a1.m3u8", page)!!
+        val variants = mapOf(
+            "https://cdn.test/hls/master.m3u8" to listOf("https://cdn.test/hls/index-v1-a1.m3u8?token=1")
+        )
+        val visible = MediaClassifier.withoutVariantChildren(listOf(master, child), variants)
+        assertEquals(listOf(master), visible)
+        val onlyChild = MediaClassifier.withoutVariantChildren(listOf(child), variants)
+        assertEquals(listOf(child), onlyChild)
+        val unrelated = MediaClassifier.withoutVariantChildren(
+            listOf(master, MediaClassifier.itemFor("https://cdn.test/hls/other.m3u8", page)!!),
+            variants
+        )
+        assertEquals(2, unrelated.size)
+    }
+
+    @Test
     fun namesComeFromDispositionThenUrl() {
         assertEquals(
             "clip.mp4",
