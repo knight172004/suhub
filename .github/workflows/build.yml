@@ -3,6 +3,8 @@ name: Build APK
 on:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
 
 permissions:
@@ -20,23 +22,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Apply source patch
-        run: |
-          # tools/patch.b64 holds "<release tag>/<asset name>" for the patch of this build,
-          # so a temp prerelease can be replaced for every version without editing this file.
-          if [ -f tools/patch.b64 ]; then
-            SPEC=$(tr -d '[:space:]' < tools/patch.b64)
-            TAG="${SPEC%%/*}"
-            NAME="${SPEC##*/}"
-            echo "patch asset: $TAG/$NAME"
-            curl -fsSL "https://github.com/knight172004/suhub/releases/download/$TAG/$NAME" -o "$RUNNER_TEMP/patch.py"
-            python3 "$RUNNER_TEMP/patch.py"
-          else
-            echo "no patch"
-          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -44,7 +29,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 9.6
+      - name: Set up Gradle 9.6.0
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
@@ -106,7 +91,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -133,15 +118,3 @@ jobs:
             fi
           done < assets.txt
           echo "published $TAG"
-
-      - name: Commit patched sources
-        if: hashFiles('tools/patch.b64') != ''
-        run: |
-          set -euo pipefail
-          git config user.name "suhub-ci"
-          git config user.email "suhub-ci@users.noreply.github.com"
-          rm -f tools/patch.b64
-          git add -A -- app README.md LICENSE tools
-          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -n 1 | sed 's/.*"\(.*\)"/\1/')
-          git commit -m "Suhub $VERSION sources [skip ci]"
-          git push origin HEAD:main
