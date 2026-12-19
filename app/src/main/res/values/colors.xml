@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="bg_dark">#FF05141A</color>
-    <color name="icon_bg">#FF0B2229</color>
+    <color name="icon_bg">#FFFFFFFF</color>
     <color name="accent">#FF14CFC0</color>
     <color name="coral">#FFFF6F61</color>
 </resources>
