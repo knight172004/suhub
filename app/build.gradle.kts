@@ -20,8 +20,8 @@ android {
         applicationId = "com.suhub.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 31
-        versionName = "3.2.3"
+        versionCode = 32
+        versionName = "3.3.0"
 
         ndk {
             abiFilters.add("arm64-v8a")
