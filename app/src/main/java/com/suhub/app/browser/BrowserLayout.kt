@@ -98,7 +98,7 @@ object BrowserLayout {
     }
 
     val toolbarLabels = mapOf(
-        "apps" to "Suhub tabs", "home" to "Home", "tabs" to "Tabs", "search" to "Search", "downloads" to "Downloads",
+        "apps" to "Back to app", "home" to "Home", "tabs" to "Tabs", "search" to "Search", "downloads" to "Downloads",
         "menu" to "Menu", "back" to "Back", "forward" to "Forward", "newtab" to "New tab",
         "refresh" to "Refresh", "bookmarks" to "Bookmarks", "history" to "History",
         "reader" to "Reader", "translate" to "Translate", "settings" to "Settings", "adblock" to "Ad blocker"

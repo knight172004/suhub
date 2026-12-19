@@ -11,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -52,9 +56,11 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -117,6 +123,7 @@ import com.suhub.app.browser.SitePerms
 import com.suhub.app.browser.TranslationUrl
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) {
     val context = LocalContext.current
@@ -150,8 +157,11 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
     LaunchedEffect(bannerState?.taskId, bannerTask?.status) {
         val b = bannerState ?: return@LaunchedEffect
         val status = bannerTask?.status
-        if (status == TaskStatus.DONE || status == TaskStatus.FAILED || status == TaskStatus.CANCELLED) {
-            delay(6000)
+        if (status == null) {
+            delay(1500)
+            DownloadFeed.dismiss(b.taskId)
+        } else if (status == TaskStatus.DONE || status == TaskStatus.FAILED || status == TaskStatus.CANCELLED) {
+            delay(4500)
             DownloadFeed.dismiss(b.taskId)
         }
     }
@@ -364,7 +374,6 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
         val canBookmark = active?.url != null
         val bookmarked = canBookmark && BrowserStore.isBookmarked(context, active?.url ?: "")
         val entries = ArrayList<BrowserMenuItem>()
-        entries.add(BrowserMenuItem("apps", "Suhub tabs", true) { onOpenTab(0) })
         entries.add(BrowserMenuItem("reload", if (active?.loading == true) "Stop" else "Reload", active?.url != null) {
             active?.let { if (it.loading) controller.stop(it) else controller.reload(it) }
         })
@@ -376,9 +385,6 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
         entries.add(BrowserMenuItem("undoclose", "Undo close tab", controller.lastClosed != null) { controller.undoClose() })
         entries.add(BrowserMenuItem("pagevideo", "Download video from page", active?.url != null && !active.showHome) {
             active?.let { controller.downloadPageVideo(it) }
-        })
-        entries.add(BrowserMenuItem("allmedia", "Download all detected media", active != null && active.media.isNotEmpty()) {
-            active?.let { controller.downloadAllMedia(it) }
         })
         entries.add(BrowserMenuItem("translate", "Translate page", active?.url != null && !active.showHome) {
             translateOpen = true
@@ -431,8 +437,13 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
         entries.add(BrowserMenuItem("detect", if (Prefs.browserDetect(context)) "Auto-detect media: On" else "Auto-detect media: Off", true) {
             controller.setMediaAutoDetect(!Prefs.browserDetect(context))
         })
-        entries.add(BrowserMenuItem("detected", "Detected media", true) { overlay = "detected" })
-        entries.add(BrowserMenuItem("media", "Media on this page", true) { overlay = "media" })
+        entries.add(
+            BrowserMenuItem(
+                "media",
+                if (mediaBadge > 0) "Media (" + mediaBadge + ")" else "Media",
+                true
+            ) { overlay = "media" }
+        )
         entries.add(BrowserMenuItem("network", "Network requests", true) { overlay = "network" })
         entries.add(BrowserMenuItem("pdf", "Open PDF file", true) { pdfPicker.launch(arrayOf("application/pdf")) })
         entries.add(BrowserMenuItem("settings", "Browser settings", true) { overlay = "browser_settings" })
@@ -447,15 +458,12 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
             layoutTick += 1
             overlay = "customize"
         })
-        entries.add(BrowserMenuItem("closetab", "Close tab", true) {
-            active?.let { controller.closeTab(it.id) }
-        })
         val ordered = (menuOrder.mapNotNull { id -> entries.firstOrNull { it.id == id } } +
             entries.filter { entry -> menuOrder.none { it == entry.id } })
             .filter { it.enabled && it.id !in menuHidden }
         val sections = listOf(
-            "Tabs" to listOf("apps", "newtab", "newprivate", "tabs", "undoclose", "closetab"),
-            "Download" to listOf("pagevideo", "allmedia", "detected", "media"),
+            "Tabs" to listOf("newtab", "newprivate", "tabs", "undoclose"),
+            "Download" to listOf("pagevideo", "media"),
             "Page" to listOf(
                 "reload", "bookmark", "translate", "reader", "images", "screenshot", "offline",
                 "desktop", "pick", "siteinfo", "blockads", "blockscripts", "blockimages", "shield"
@@ -470,6 +478,8 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
             val group = ordered.filter { it.id in ids }
             if (group.isEmpty()) null else title to group
         }
+        var menuSection by remember { mutableStateOf("Tabs") }
+        val activeSection = if (grouped.any { it.first == menuSection }) menuSection else grouped.firstOrNull()?.first.orEmpty()
         Box {
             IconButton(onClick = { menuOpen = true }) {
                 Box(
@@ -496,27 +506,90 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
                     }
                 }
             }
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    grouped.forEachIndexed { index, (title, group) ->
-                        if (index > 0) {
-                            HorizontalDivider(Modifier.padding(vertical = Tokens.Space4.dp))
-                        }
-                        Text(
-                            text = title,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = Tokens.Space16.dp, end = Tokens.Space16.dp, top = Tokens.Space4.dp, bottom = Tokens.Space4.dp)
-                        )
-                        group.forEach { item ->
-                            DropdownMenuItem(
-                                text = { Text(item.label) },
-                                onClick = {
-                                    menuOpen = false
-                                    item.action()
-                                }
+            if (menuOpen) {
+                ModalBottomSheet(
+                    onDismissRequest = { menuOpen = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Tokens.Space16.dp)
+                                .padding(bottom = Tokens.Space20.dp)
+                        ) {
+                            Text(
+                                text = "Go to app",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = Tokens.Space8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
+                            ) {
+                                listOf("Home" to 0, "Downloads" to 1, "Library" to 3, "Tools" to 4).forEach { (label, index) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(Tokens.Radius16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.weight(1f).clickable {
+                                            menuOpen = false
+                                            onOpenTab(index)
+                                        }
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = Tokens.Space8.dp, vertical = Tokens.Space8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(Tokens.Space12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
+                            ) {
+                                grouped.forEach { (title, _) ->
+                                    FilterChip(
+                                        selected = title == activeSection,
+                                        onClick = { menuSection = title },
+                                        label = { Text(title) }
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(Tokens.Space8.dp))
+                            val current = grouped.firstOrNull { it.first == activeSection }?.second.orEmpty()
+                            Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                                current.chunked(2).forEach { pair ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
+                                    ) {
+                                        pair.forEach { item ->
+                                            OutlinedButton(
+                                                onClick = {
+                                                    menuOpen = false
+                                                    item.action()
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = Tokens.Space8.dp, vertical = Tokens.Space8.dp)
+                                            ) {
+                                                Text(
+                                                    text = item.label,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                    Spacer(Modifier.height(Tokens.Space4.dp))
+                                }
+                            }
                         }
                     }
                 }

@@ -122,7 +122,7 @@ class DownloadService : Service() {
             if (Queue.isPaused()) break
             val queued = Queue.snapshot().tasks.count { it.status == TaskStatus.QUEUED }
             if (queued == 0) break
-            if (WifiRule.shouldWait(Prefs.wifiOnly(this), Net.isWifi(this), queued)) {
+            if (WifiRule.shouldWait(Prefs.wifiOnly(this), Net.isWifi(this) || Net.isVpnOrUnknown(this), queued)) {
                 notifyWaitingForWifi()
                 if (!awaitWifiOrPause()) break
                 continue
@@ -142,6 +142,9 @@ class DownloadService : Service() {
      * callback resumes the worker once, and pausing the queue ends the wait.
      */
     private suspend fun awaitWifiOrPause(): Boolean = coroutineScope {
+        // With a VPN up the active network has no Wi-Fi transport, so the Wi-Fi-only gate must
+        // not hold the queue: a VPN link is treated as connected rather than waiting forever.
+        if (Net.isVpnOrUnknown(applicationContext)) return@coroutineScope true
         val wifi = async { Net.awaitWifi(applicationContext) }
         val paused = async { Queue.state.first { it.paused } }
         try {
@@ -251,7 +254,8 @@ class DownloadService : Service() {
     private fun engineAttempts(task: Task): List<EngineAttempt> {
         val attempts = ArrayList<EngineAttempt>()
         val page = task.referer.trim()
-        if (page.isNotEmpty() && BrowserUrl.isHttp(page) &&
+        val chosenFormat = RouteCodec.ytdlpFormat(task.formatId)
+        if (chosenFormat == null && page.isNotEmpty() && BrowserUrl.isHttp(page) &&
             !MediaClassifier.isDirectFile(page, null)
         ) {
             attempts.add(EngineAttempt(page, true))
@@ -306,7 +310,7 @@ class DownloadService : Service() {
         request.addOption("-o", File(tempDir, outputPattern).absolutePath)
 
         var sidecarSubs = false
-        val customFormat = if (attempt.page) null else task.formatId?.takeIf { it.isNotBlank() }
+        val customFormat = if (attempt.page) null else RouteCodec.ytdlpFormat(task.formatId)
         when (task.mode) {
             Mode.AUDIO -> {
                 val container = task.audioContainer.trim().lowercase()
@@ -350,7 +354,7 @@ class DownloadService : Service() {
     }
 
     private suspend fun downloadOne(incoming: Task) {
-        val task = refreshTask(incoming)
+        var task = refreshTask(incoming)
         val tempDir = File(Files.tempRoot(this), task.id)
         val jarName = "task-" + task.id + ".cookies.txt"
         var cookieFile = ""
@@ -375,6 +379,39 @@ class DownloadService : Service() {
             if (task.direct) {
                 DirectDownloader.download(this, task, tempDir, connections) { title, percent, speed ->
                     notifyProgress(title, percent, speed)
+                }
+                return
+            }
+
+            if (RouteCodec.isAuto(task.formatId)) {
+                val inner = RouteCodec.inner(task.formatId)
+                val suhubTask = task.copy(formatId = if (inner.isNotBlank()) inner else RouteCodec.hls())
+                try {
+                    if (RouteCodec.isDirect(suhubTask.formatId)) {
+                        DirectDownloader.download(this, suhubTask, tempDir, connections) { title, percent, speed ->
+                            notifyProgress(title, percent, speed)
+                        }
+                    } else {
+                        HlsDownloader.execute(this, suhubTask, tempDir) { title, percent, speed ->
+                            notifyProgress(title, percent, speed)
+                        }
+                    }
+                    return
+                } catch (t: Throwable) {
+                    if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
+                    if (Prefs.wifiOnly(this) && !Net.isWifi(this) && !Net.isVpnOrUnknown(this)) throw t
+                    ErrorLog.record(this, "suhub-auto", t)
+                    task = task.copy(formatId = RouteCodec.ytdlp(if (task.mode == Mode.AUDIO) FormatSelect.AUDIO else FormatSelect.VIDEO))
+                }
+            } else if (RouteCodec.isSuhub(task.formatId)) {
+                if (RouteCodec.isDirect(task.formatId)) {
+                    DirectDownloader.download(this, task, tempDir, connections) { title, percent, speed ->
+                        notifyProgress(title, percent, speed)
+                    }
+                } else {
+                    HlsDownloader.download(this, task, tempDir) { title, percent, speed ->
+                        notifyProgress(title, percent, speed)
+                    }
                 }
                 return
             }
@@ -498,7 +535,7 @@ class DownloadService : Service() {
         } catch (t: Throwable) {
             if (Queue.statusOf(task.id) != TaskStatus.CANCELLED) {
                 ErrorLog.record(this, "download", t)
-                if (Prefs.wifiOnly(this) && !Net.isWifi(this)) {
+                if (Prefs.wifiOnly(this) && !Net.isWifi(this) && !Net.isVpnOrUnknown(this)) {
                     Queue.update(task.id) {
                         it.copy(status = TaskStatus.QUEUED, progress = 0f, speed = "", eta = -1L, error = null)
                     }

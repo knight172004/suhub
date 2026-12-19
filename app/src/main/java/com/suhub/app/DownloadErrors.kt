@@ -21,9 +21,10 @@ object DownloadErrors {
     const val DRM = "DRM protected"
     const val NO_VARIANT = FormatSelect.NO_VARIANT
     const val TIMEOUT = "Connection timed out"
+    const val NETWORK = "No network: check the VPN or connection, then Retry"
     const val FAILED = "Download failed"
 
-    private val known = setOf(LOGIN, ACCESS, HOTLINK, EXPIRED, MANIFEST, UNSUPPORTED, DRM, NO_VARIANT, TIMEOUT, FAILED)
+    private val known = setOf(LOGIN, ACCESS, HOTLINK, EXPIRED, MANIFEST, UNSUPPORTED, DRM, NO_VARIANT, TIMEOUT, NETWORK, FAILED)
 
     /** The first meaningful line of an engine or server error, with the ERROR prefix removed. */
     private fun firstLine(raw: String?): String =
@@ -48,6 +49,10 @@ object DownloadErrors {
         if (text.isEmpty()) return FAILED
         val lower = text.lowercase(Locale.US)
         if (lower.contains("timed out") || lower.contains("timeout")) return TIMEOUT
+        if (lower.contains("unable to resolve host") || lower.contains("unknownhost") ||
+            lower.contains("network is unreachable") || lower.contains("unable to connect") ||
+            lower.contains("connection reset by peer")
+        ) return NETWORK
         if (FormatSelect.isImageOnlyError(lower)) return NO_VARIANT
         val expiredWords = lower.contains("token expired") || lower.contains("expired token") ||
             lower.contains("expired url") || lower.contains("link expired") ||

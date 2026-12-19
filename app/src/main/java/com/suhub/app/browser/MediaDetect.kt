@@ -1,5 +1,7 @@
 package com.suhub.app.browser
 
+import com.suhub.app.FormatSelect
+import com.suhub.app.HlsEngine
 import java.net.URL
 import java.net.URLDecoder
 import java.util.Locale
@@ -18,7 +20,11 @@ data class MediaVariant(
     val codecs: String = "",
     val audioOnly: Boolean = false,
     val selector: String = "",
-    val group: String = ""
+    val group: String = "",
+    val engineId: String = "",
+    val format: String = "",
+    val sizeBytes: Long = 0L,
+    val refusal: String = ""
 )
 
 data class PageResource(
@@ -32,7 +38,8 @@ data class ManifestInfo(
     val variants: List<MediaVariant> = emptyList(),
     val durationSec: Long = 0L,
     val drm: String = "",
-    val refusal: String = ""
+    val refusal: String = "",
+    val skipped: List<String> = emptyList()
 )
 
 /** Pure JVM media detection: classification, page extraction, HLS/DASH parsing, ad and DRM rules. */
@@ -429,10 +436,16 @@ object MediaDetect {
         val groupsWithUri = audioTracks.filter { it.second.isNotBlank() }.map { it.first["GROUP-ID"].orEmpty() }.toSet()
         val isMaster = trimmed.contains("#EXT-X-STREAM-INF", true)
         val variants = ArrayList<MediaVariant>()
+        val skipped = ArrayList<String>()
         var i = 0
         while (i < lines.size) {
             val line = lines[i].trim()
-            if (line.startsWith("#EXT-X-STREAM-INF", true)) {
+            if (line.startsWith("#EXT-X-IMAGE-STREAM-INF", true)) {
+                val a = attrsOf(line.substringAfter(':').trim())
+                skipped.add(HlsEngine.imageName(a["CODECS"].orEmpty(), a["URI"].orEmpty()))
+            } else if (line.startsWith("#EXT-X-I-FRAME-STREAM-INF", true)) {
+                skipped.add("storyboard")
+            } else if (line.startsWith("#EXT-X-STREAM-INF", true)) {
                 val a = attrsOf(line.substringAfter("#EXT-X-STREAM-INF:"))
                 val bandwidth = a["BANDWIDTH"]?.toIntOrNull() ?: a["AVERAGE-BANDWIDTH"]?.toIntOrNull() ?: 0
                 val res = a["RESOLUTION"].orEmpty()
@@ -443,24 +456,31 @@ object MediaDetect {
                 var j = i + 1
                 while (j < lines.size && (lines[j].trim().isEmpty() || lines[j].trim().startsWith("#"))) j++
                 if (j < lines.size) {
-                    val url = resolveUrl(baseUrl, lines[j].trim())
+                    val rawUrl = lines[j].trim()
+                    val url = resolveUrl(baseUrl, rawUrl)
                     if (url != null) {
-                        val kbps = bandwidth / 1000
-                        val separate = audioGroup.isNotBlank() && audioGroup in groupsWithUri
-                        variants.add(
-                            MediaVariant(
-                                id = "hls-v" + variants.size,
-                                label = variantLabel(height, kbps, codecs),
-                                url = url,
-                                bandwidthKbps = kbps,
-                                width = width,
-                                height = height,
-                                codecs = codecs,
-                                audioOnly = false,
-                                selector = if (separate) selectorForHeight(height) else "",
-                                group = audioGroup
+                        if (HlsEngine.isImageRendition(url, codecs)) {
+                            skipped.add(HlsEngine.imageName(codecs, url))
+                        } else {
+                            val kbps = bandwidth / 1000
+                            val separate = audioGroup.isNotBlank() && audioGroup in groupsWithUri
+                            variants.add(
+                                MediaVariant(
+                                    id = "hls-v" + variants.size,
+                                    label = variantLabel(height, kbps, codecs),
+                                    url = url,
+                                    bandwidthKbps = kbps,
+                                    width = width,
+                                    height = height,
+                                    codecs = codecs,
+                                    audioOnly = false,
+                                    selector = if (separate) selectorForHeight(height) else "",
+                                    group = audioGroup,
+                                    engineId = SiteEngines.engineForUrl(url)?.id.orEmpty(),
+                                    format = "HLS"
+                                )
                             )
-                        )
+                        }
                     }
                     i = j
                 }
@@ -470,6 +490,10 @@ object MediaDetect {
         audioTracks.forEach { (a, uri) ->
             if (uri.isBlank()) return@forEach
             val u = resolveUrl(baseUrl, uri) ?: return@forEach
+            if (HlsEngine.isImageRendition(u, a["CODECS"].orEmpty())) {
+                skipped.add(HlsEngine.imageName(a["CODECS"].orEmpty(), u))
+                return@forEach
+            }
             val name = a["NAME"].orEmpty().ifBlank { a["LANGUAGE"].orEmpty() }
             val lang = a["LANGUAGE"].orEmpty()
             val bits = ArrayList<String>()
@@ -484,7 +508,9 @@ object MediaDetect {
                     url = u,
                     audioOnly = true,
                     selector = "",
-                    group = a["GROUP-ID"].orEmpty()
+                    group = a["GROUP-ID"].orEmpty(),
+                    engineId = SiteEngines.engineForUrl(u)?.id.orEmpty(),
+                    format = "HLS"
                 )
             )
         }
@@ -495,7 +521,11 @@ object MediaDetect {
             v.copy(id = (if (v.audioOnly) "hls-a" else "hls-v") + idx)
         }
         val duration = if (isMaster) 0L else hlsDuration(text)
-        return ManifestInfo(variants = ordered, durationSec = duration, drm = drmReason(text))
+        var refusal = ""
+        if (isMaster && videos.isEmpty() && audios.isEmpty() && skipped.isNotEmpty()) {
+            refusal = FormatSelect.refusalMessage(null, skipped)
+        }
+        return ManifestInfo(variants = ordered, durationSec = duration, drm = drmReason(text), refusal = refusal, skipped = skipped)
     }
 
     /** Parses an ISO 8601 duration such as PT1H2M3.5S. */
@@ -520,6 +550,7 @@ object MediaDetect {
         val duration = Regex("""mediaPresentationDuration\s*=\s*"([^"]+)""")
             .find(text)?.groupValues?.get(1)?.let { isoDuration(it) } ?: 0L
         val variants = ArrayList<MediaVariant>()
+        val skipped = ArrayList<String>()
         val setRe = Regex(
             """<AdaptationSet\b([^>]*)>(.*?)</AdaptationSet>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -533,6 +564,10 @@ object MediaDetect {
                 val mime = a["MIMETYPE"].orEmpty().ifBlank { setAttrs["MIMETYPE"].orEmpty() }.lowercase(Locale.US)
                 val contentType = setAttrs["CONTENTTYPE"].orEmpty().lowercase(Locale.US)
                 val codecs = a["CODECS"].orEmpty().ifBlank { setAttrs["CODECS"].orEmpty() }
+                if (mime.startsWith("image/") || contentType == "image" || HlsEngine.isImageCodec(codecs)) {
+                    skipped.add(HlsEngine.imageName(codecs, baseUrl))
+                    return@forEach
+                }
                 val width = a["WIDTH"]?.toIntOrNull() ?: 0
                 val height = a["HEIGHT"]?.toIntOrNull() ?: 0
                 val bandwidth = a["BANDWIDTH"]?.toIntOrNull() ?: 0
@@ -556,7 +591,9 @@ object MediaDetect {
                         codecs = codecs,
                         audioOnly = audioOnly,
                         selector = selector,
-                        group = setAttrs["ID"].orEmpty()
+                        group = setAttrs["ID"].orEmpty(),
+                        engineId = "dash",
+                        format = "DASH"
                     )
                 )
             }
@@ -567,7 +604,10 @@ object MediaDetect {
         val ordered = (videos + audios).mapIndexed { idx, v ->
             v.copy(id = (if (v.audioOnly) "dash-a" else "dash-v") + idx)
         }
-        return ManifestInfo(variants = ordered, durationSec = duration, drm = drmReason(text))
+        val refusal = if (videos.isEmpty() && audios.isEmpty() && skipped.isNotEmpty()) {
+            FormatSelect.refusalMessage(null, skipped)
+        } else ""
+        return ManifestInfo(variants = ordered, durationSec = duration, drm = drmReason(text), refusal = refusal, skipped = skipped)
     }
 
     fun drmReason(manifestText: String): String {

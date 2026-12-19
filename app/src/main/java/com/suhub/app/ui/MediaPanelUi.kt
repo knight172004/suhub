@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.suhub.app.DownloadPlanner
 import com.suhub.app.Files
 import com.suhub.app.Format
 import com.suhub.app.Prefs
@@ -75,8 +78,8 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
     var kindFilter by remember { mutableStateOf<ResourceKind?>(null) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var chosen by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var variantFor by remember { mutableStateOf<DetectedResource?>(null) }
     var customName by remember { mutableStateOf("") }
+    var engineChoice by remember { mutableStateOf(Prefs.browserEngine(context)) }
     var note by remember { mutableStateOf<String?>(null) }
     var folderLabel by remember { mutableStateOf(Files.downloadFolderLabel(context)) }
 
@@ -98,7 +101,7 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
             }
     }
     val groupSize = remember(visible) { visible.groupingBy { it.groupKey }.eachCount() }
-    val visibleIds = visible.filter { it.downloadable }.map { it.id }.toSet()
+    val visibleIds = visible.filter { MediaDetector.isDownloadable(it) }.map { it.id }.toSet()
     val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selected }
 
     val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -176,6 +179,31 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                     )
                 }
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Engine · " + MediaDetector.engineStatus(siteList.size, siteHost),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                listOf("auto" to "Auto", "ytdlp" to "yt-dlp", "suhub" to "Suhub engine").forEach { (id, label) ->
+                    FilterChip(
+                        selected = engineChoice == id,
+                        onClick = {
+                            engineChoice = id
+                            Prefs.setBrowserEngine(context, id)
+                        },
+                        label = { Text(label) }
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
                     selected = if (allSelected) selected - visibleIds else selected + visibleIds
@@ -218,7 +246,6 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                         onChecked = { checked ->
                             selected = if (checked) selected + res.id else selected - res.id
                         },
-                        onVariant = { variantFor = res },
                         onCopy = {
                             clipboard.setText(AnnotatedString(res.url))
                             note = "Link copied"
@@ -240,12 +267,22 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                             note = "Refreshing the link with the page session"
                         }
                     )
+                    if (res.variants.isNotEmpty()) {
+                        val currentId = chosen[res.id] ?: current?.id
+                        res.variants.forEach { v ->
+                            VariantRow(
+                                variant = v,
+                                selected = v.id == currentId,
+                                onSelect = { chosen = chosen + (res.id to v.id) }
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(Tokens.Space8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Folder: " + folderLabel,
+                    text = "Folder · " + folderLabel,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -270,7 +307,7 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = {
-                        val ordered = (visible + siteList).distinctBy { it.id }.filter { it.id in selected && it.downloadable }
+                        val ordered = (visible + siteList).distinctBy { it.id }.filter { it.id in selected && MediaDetector.isDownloadable(it) }
                         if (ordered.isEmpty()) {
                             note = "Select at least one item"
                         } else {
@@ -278,7 +315,8 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                                 context.applicationContext,
                                 ordered,
                                 chosen,
-                                customName
+                                customName,
+                                engineChoice
                             )
                             note = buildString {
                                 append("Added " + outcome.added)
@@ -288,13 +326,13 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                             selected = emptySet()
                         }
                     },
-                    enabled = visible.any { it.id in selected && it.downloadable },
+                    enabled = visible.any { it.id in selected && MediaDetector.isDownloadable(it) },
                     modifier = Modifier.height(Tokens.Button.dp)
                 ) { Text("Download") }
                 Spacer(Modifier.width(Tokens.Space8.dp))
                 OutlinedButton(
                     onClick = {
-                        val all = (visible + siteList).distinctBy { it.id }.filter { it.downloadable }
+                        val all = (visible + siteList).distinctBy { it.id }.filter { MediaDetector.isDownloadable(it) }
                         if (all.isEmpty()) {
                             note = "Nothing to download"
                         } else {
@@ -302,7 +340,8 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                                 context.applicationContext,
                                 all,
                                 chosen,
-                                customName
+                                customName,
+                                engineChoice
                             )
                             note = buildString {
                                 append("Added " + outcome.added)
@@ -312,7 +351,7 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
                             selected = emptySet()
                         }
                     },
-                    enabled = visible.any { it.downloadable },
+                    enabled = visible.any { MediaDetector.isDownloadable(it) },
                     modifier = Modifier.height(Tokens.Button.dp)
                 ) { Text("Download all") }
                 note?.let { text ->
@@ -331,43 +370,6 @@ fun MediaResourcesOverlay(controller: BrowserController, onClose: () -> Unit) {
         }
     }
 
-    variantFor?.let { res ->
-        val videos = res.variants.filter { !it.audioOnly }
-        val audios = res.variants.filter { it.audioOnly }
-        val currentId = chosen[res.id] ?: MediaDetector.defaultVariant(res)?.id
-        AlertDialog(
-            onDismissRequest = { variantFor = null },
-            title = { Text("Choose stream") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    if (videos.isNotEmpty()) {
-                        Text("Video", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                        videos.forEach { v ->
-                            TextButton(onClick = {
-                                chosen = chosen + (res.id to v.id)
-                                variantFor = null
-                            }) { Text((if (v.id == currentId) "✓ " else "") + v.label) }
-                        }
-                    }
-                    if (audios.isNotEmpty()) {
-                        Spacer(Modifier.height(Tokens.Space8.dp))
-                        Text("Audio tracks (audio only)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                        audios.forEach { v ->
-                            TextButton(onClick = {
-                                chosen = chosen + (res.id to v.id)
-                                variantFor = null
-                            }) { Text((if (v.id == currentId) "✓ " else "") + v.label) }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { variantFor = null }) { Text("Close") } }
-        )
-    }
 }
 
 @Composable
@@ -376,7 +378,6 @@ private fun ResourceRow(
     checked: Boolean,
     chosenLabel: String,
     onChecked: (Boolean) -> Unit,
-    onVariant: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onRetry: () -> Unit
@@ -394,7 +395,7 @@ private fun ResourceRow(
                 .padding(Tokens.Space12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = checked, onCheckedChange = onChecked, enabled = res.downloadable)
+                Checkbox(checked = checked, onCheckedChange = onChecked, enabled = MediaDetector.isDownloadable(res))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = res.title,
@@ -404,6 +405,7 @@ private fun ResourceRow(
                     )
                     val facts = ArrayList<String>()
                     facts.add(res.kind.label)
+                    if (res.engineName.isNotBlank()) facts.add(res.engineName)
                     facts.add(MediaDetect.statusLabel(res.refusal, res.drm))
                     if (res.format.isNotBlank()) facts.add(res.format)
                     if (res.resolution.isNotBlank()) facts.add(res.resolution)
@@ -444,15 +446,53 @@ private fun ResourceRow(
                 TextButton(onClick = onRetry) { Text("Refresh link") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space4.dp)) {
-                if (res.variants.isNotEmpty()) {
-                    TextButton(onClick = onVariant) {
-                        Text("Quality: " + chosenLabel.ifBlank { "Source" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space4.dp)) {
                 TextButton(onClick = onCopy) { Text("Copy link") }
                 TextButton(onClick = onShare) { Text("Share link") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VariantRow(
+    variant: MediaVariant,
+    selected: Boolean,
+    onSelect: () -> Unit
+) {
+    val available = DownloadPlanner.variantAvailable(variant)
+    Surface(
+        shape = RoundedCornerShape(Tokens.Radius12.dp),
+        color = if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = Tokens.Space20.dp, top = Tokens.Space4.dp, bottom = Tokens.Space4.dp)
+            .clickable(enabled = available, onClick = onSelect)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Tokens.Space8.dp, vertical = Tokens.Space4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RadioButton(
+                selected = selected,
+                onClick = onSelect,
+                enabled = available
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = DownloadPlanner.variantFacts(variant),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = DownloadPlanner.variantStatus(variant),
+                    fontSize = 11.sp,
+                    color = if (available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

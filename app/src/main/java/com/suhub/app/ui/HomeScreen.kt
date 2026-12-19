@@ -28,12 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -196,6 +194,35 @@ fun HomeScreen(
 
     val clean = link.trim()
     val valid = Urls.isUrl(clean)
+    val showFab = clipUrl.isNotBlank() && clipUrl != clean
+    val fabAction: () -> Unit = {
+        Haptics.confirm(view)
+        val target = clipUrl
+        if (target.isNotBlank()) {
+            val sniffed = SniffStore.bestFallback(target)
+            val task = Task(
+                id = UUID.randomUUID().toString(),
+                url = target,
+                mode = mode,
+                audioContainer = audioContainer,
+                referer = if (sniffed != null) target else "",
+                fallbackUrl = sniffed?.url
+            )
+            val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
+            if (dupe != null) {
+                justQueued = false
+                queuedCount = 0
+                duplicateNote = Duplicates.message(dupe)
+            } else {
+                Queue.add(task)
+                DownloadService.start(app)
+                justQueued = true
+                queuedCount = 1
+                duplicateNote = null
+                error = null
+            }
+        }
+    }
 
     LaunchedEffect(clean, engineState, retry) {
         preview = null
@@ -208,8 +235,14 @@ fun HomeScreen(
         pickedFormat = null
         sheetOpen = false
         if (!valid || engineState !is EngineState.Ready) return@LaunchedEffect
-        delay(600)
         loading = true
+        launch {
+            val fast = withContext(Dispatchers.IO) { fastPreview(clean) }
+            if (fast != null && preview == null) {
+                preview = fast
+                loading = false
+            }
+        }
         try {
             val result = withContext(Dispatchers.IO) { PreviewReader.probe(app, clean) }
             when (result) {
@@ -434,6 +467,15 @@ fun HomeScreen(
                     shape = RoundedCornerShape(Tokens.Radius12.dp)
                 ) { Text("Folder", fontSize = 12.sp, maxLines = 1) }
             }
+            if (showFab) {
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                OutlinedButton(
+                    onClick = fabAction,
+                    modifier = Modifier.fillMaxWidth().height(Tokens.Button.dp),
+                    contentPadding = PaddingValues(horizontal = Tokens.Space8.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(Tokens.Radius12.dp)
+                ) { Text("Download copied link", fontSize = 13.sp, maxLines = 1) }
+            }
             folderNote?.let { note ->
                 Spacer(Modifier.height(Tokens.Space4.dp))
                 Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
@@ -595,61 +637,7 @@ fun HomeScreen(
             Spacer(Modifier.height(Tokens.Space24.dp))
         }
 
-        val showFab = clipUrl.isNotBlank() && clipUrl != clean
-        val fabAction: () -> Unit = {
-            Haptics.confirm(view)
-            val target = clipUrl
-            if (target.isNotBlank()) {
-                val sniffed = SniffStore.bestFallback(target)
-                val task = Task(
-                    id = UUID.randomUUID().toString(),
-                    url = target,
-                    mode = mode,
-                    audioContainer = audioContainer,
-                    referer = if (sniffed != null) target else "",
-                    fallbackUrl = sniffed?.url
-                )
-                val dupe = Queue.findDuplicate(task.url, task.mode, task.formatId, task.direct)
-                if (dupe != null) {
-                    justQueued = false
-                    queuedCount = 0
-                    duplicateNote = Duplicates.message(dupe)
-                } else {
-                    Queue.add(task)
-                    DownloadService.start(app)
-                    justQueued = true
-                    queuedCount = 1
-                    duplicateNote = null
-                    error = null
-                }
-            }
-        }
-        if (motion) {
-            AnimatedVisibility(
-                visible = showFab,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.align(Alignment.BottomEnd)
-            ) {
-                Box(Modifier.padding(Tokens.Space20.dp)) {
-                    ClipboardDownloadFab(onClick = fabAction)
-                }
-            }
-        } else if (showFab) {
-            Box(Modifier.align(Alignment.BottomEnd).padding(Tokens.Space20.dp)) {
-                ClipboardDownloadFab(onClick = fabAction)
-            }
-        }
     }
-}
-
-@Composable
-private fun ClipboardDownloadFab(onClick: () -> Unit) {
-    ExtendedFloatingActionButton(
-        onClick = onClick,
-        icon = { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null) },
-        text = { Text("Download link") }
-    )
 }
 
 @Composable
@@ -677,8 +665,8 @@ private fun PreviewCard(preview: Preview) {
                         .height(180.dp)
                         .clip(RoundedCornerShape(Tokens.Radius12.dp))
                 )
+                Spacer(Modifier.height(Tokens.Space12.dp))
             }
-            Spacer(Modifier.height(Tokens.Space12.dp))
             Text(
                 text = preview.title,
                 style = MaterialTheme.typography.titleMedium,
@@ -744,14 +732,7 @@ private fun QuickStatsRow(active: Int, done: Int, free: String?) {
 
 @Composable
 private fun HomeStat(label: String, value: String, modifier: Modifier) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
         Text(
             text = label,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -759,6 +740,52 @@ private fun HomeStat(label: String, value: String, modifier: Modifier) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        Spacer(Modifier.height(Tokens.Space4.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun fastPreview(url: String): Preview? {
+    val lower = url.lowercase(java.util.Locale.US)
+    val isYt = lower.contains("youtube.com/watch") || lower.contains("youtu.be/") || lower.contains("youtube.com/shorts/")
+    if (!isYt) return null
+    var conn: java.net.HttpURLConnection? = null
+    return try {
+        val endpoint = "https://www.youtube.com/oembed?format=json&url=" + java.net.URLEncoder.encode(url, "UTF-8")
+        conn = java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 4000
+        conn.readTimeout = 4000
+        conn.setRequestProperty("User-Agent", PreviewReader.USER_AGENT)
+        if (conn.responseCode !in 200..299) return null
+        val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        val o = org.json.JSONObject(body)
+        val title = o.optString("title", "").trim()
+        val thumb = o.optString("thumbnail_url", "").trim()
+        if (title.isBlank() && thumb.isBlank()) {
+            null
+        } else {
+            Preview(
+                url = url,
+                title = title.ifBlank { url },
+                channel = o.optString("author_name", "").trim(),
+                durationSec = 0L,
+                sizeBytes = 0L,
+                thumbUrl = thumb.ifBlank { null }
+            )
+        }
+    } catch (_: Throwable) {
+        null
+    } finally {
+        try {
+            conn?.disconnect()
+        } catch (_: Throwable) {
+        }
     }
 }
 

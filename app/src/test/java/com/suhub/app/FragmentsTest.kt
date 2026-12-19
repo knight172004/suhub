@@ -6,8 +6,8 @@ import org.junit.Test
 class FragmentsTest {
 
     @Test
-    fun defaultIsFourAndRangeIsTwoToThirty() {
-        assertEquals(4, Fragments.DEFAULT)
+    fun defaultIsSixAndRangeIsTwoToThirty() {
+        assertEquals(6, Fragments.DEFAULT)
         assertEquals(2, Fragments.MIN)
         assertEquals(30, Fragments.MAX)
         assertEquals(30, Fragments.choices.last())

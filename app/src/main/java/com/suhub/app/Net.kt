@@ -22,9 +22,22 @@ object Net {
         true
     }
 
-    private fun isWifiCaps(caps: NetworkCapabilities?): Boolean =
+    private fun isWifiCaps(caps: NetworkCapabilities?): Boolean = try {
         caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** True when the active network is a VPN or has no transports: a Wi-Fi-only gate must not stall on it. */
+    fun isVpnOrUnknown(context: Context): Boolean = try {
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val network = cm?.activeNetwork
+        val caps = if (cm != null && network != null) cm.getNetworkCapabilities(network) else null
+        caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    } catch (_: Throwable) {
+        true
+    }
 
     /**
      * Suspends until a Wi-Fi or Ethernet link is the active network. The first callback resumes
@@ -61,6 +74,13 @@ object Net {
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     try {
                         check(networkCapabilities)
+                    } catch (_: Throwable) {
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    try {
+                        if (isVpnOrUnknown(app)) check(true)
                     } catch (_: Throwable) {
                     }
                 }

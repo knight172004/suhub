@@ -455,6 +455,10 @@ class BrowserController(private val context: Context) : BrowserHost {
                 BrowserStore.addSite(app, BrowserUrl.hostOf(url))
                 dataVersion += 1
             }
+            try {
+                MediaDetector.onPageFinished(app, url, tab.title, uaForDetector(tab), tab.isPrivate)
+            } catch (_: Throwable) {
+            }
             saveSession()
         }
     }

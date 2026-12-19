@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -237,24 +238,41 @@ fun DownloadsScreen(
             .padding(horizontal = Tokens.Space20.dp)
     ) {
         Spacer(Modifier.height(Tokens.Space20.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "Downloads",
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
-            )
+        Text(
+            text = "Downloads",
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(Tokens.Space8.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space8.dp)
+        ) {
             if (done.isNotEmpty()) {
-                TextButton(onClick = { Queue.clearFinished() }) { Text("Clear finished") }
+                OutlinedButton(
+                    onClick = { Queue.clearFinished() },
+                    modifier = Modifier.height(36.dp),
+                    contentPadding = PaddingValues(horizontal = Tokens.Space12.dp, vertical = 0.dp)
+                ) { Text("Clear finished", fontSize = 12.sp, maxLines = 1) }
             }
-            TextButton(onClick = { optionsOpen = true }) { Text("Options") }
+            OutlinedButton(
+                onClick = { optionsOpen = true },
+                modifier = Modifier.height(36.dp),
+                contentPadding = PaddingValues(horizontal = Tokens.Space12.dp, vertical = 0.dp)
+            ) { Text("Options", fontSize = 12.sp, maxLines = 1) }
             if (state.tasks.any { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }) {
-                TextButton(onClick = {
-                    Haptics.tap(view)
-                    val nowPaused = !state.paused
-                    Queue.setPaused(nowPaused)
-                    if (!nowPaused) DownloadService.start(context)
-                }) { Text(if (state.paused) "Resume" else "Pause") }
+                OutlinedButton(
+                    onClick = {
+                        Haptics.tap(view)
+                        val nowPaused = !state.paused
+                        Queue.setPaused(nowPaused)
+                        if (!nowPaused) DownloadService.start(context)
+                    },
+                    modifier = Modifier.height(36.dp),
+                    contentPadding = PaddingValues(horizontal = Tokens.Space12.dp, vertical = 0.dp)
+                ) { Text(if (state.paused) "Resume" else "Pause", fontSize = 12.sp, maxLines = 1) }
             }
         }
         Spacer(Modifier.height(Tokens.Space12.dp))
@@ -435,7 +453,7 @@ private fun DownloadOptionsDialog(
                     )
                 }
                 Text(
-                    text = "Folder: " + folderLabel,
+                    text = "Folder · " + folderLabel,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

@@ -2,8 +2,10 @@ package com.suhub.app.browser
 
 import android.content.Context
 import android.webkit.CookieManager
+import com.suhub.app.DownloadPlanner
 import com.suhub.app.DownloadService
 import com.suhub.app.Duplicates
+import com.suhub.app.PlanKind
 import com.suhub.app.Files
 import com.suhub.app.Mode
 import com.suhub.app.Prefs
@@ -50,7 +52,9 @@ data class DetectedResource(
     val authHeaders: String = "",
     val drm: String = "",
     val refusal: String = "",
-    val addedAt: Long = 0L
+    val addedAt: Long = 0L,
+    val engineId: String = "",
+    val engineName: String = ""
 ) {
     val downloadable: Boolean get() = refusal.isBlank() && drm.isBlank()
 }
@@ -199,6 +203,100 @@ object MediaDetector {
             else -> origin
         }
         addResourceStart(app, url, pageUrl, pageTitle, kind, realOrigin, isPrivate, userAgent)
+    }
+
+    /**
+     * After a page loads on a site with its own engine, read the engine's player config from
+     * the page HTML with the page session and list every real variant it exposes. A page no
+     * engine matches is left to the browser request detection and the yt-dlp fallback.
+     */
+    fun onPageFinished(context: Context, pageUrl: String, pageTitle: String, userAgent: String, isPrivate: Boolean) {
+        if (!BrowserUrl.isHttp(pageUrl)) return
+        val app = context.applicationContext
+        val site = BrowserUrl.hostOf(pageUrl)
+        if (site.isEmpty() || !isEnabled(app, site)) return
+        val engine = SiteEngines.engineForPage(pageUrl) ?: return
+        enqueue("engine:" + pageUrl) {
+            try {
+                val html = fetchPageHtml(pageUrl, userAgent, isPrivate)
+                if (html.isBlank()) return@enqueue
+                val variants = SiteEngines.discover(engine, pageUrl, html)
+                if (variants.isEmpty()) return@enqueue
+                val best = variants.firstOrNull { !it.audioOnly && DownloadPlanner.variantAvailable(it) } ?: variants.first()
+                val streamUrl = best.url.takeIf { BrowserUrl.isHttp(it) } ?: pageUrl
+                if (MediaDetect.isAdOrTracker(streamUrl)) return@enqueue
+                val jar = if (isPrivate) "" to "" else cookieJarFor(streamUrl, pageUrl)
+                val hls = best.format.equals("HLS", ignoreCase = true) || MediaDetect.isHls(streamUrl)
+                val res = DetectedResource(
+                    id = UUID.randomUUID().toString(),
+                    url = streamUrl,
+                    pageUrl = pageUrl,
+                    siteHost = site,
+                    title = pageTitle.ifBlank { pageUrl },
+                    kind = if (best.audioOnly) ResourceKind.AUDIO else ResourceKind.VIDEO,
+                    format = best.format.ifBlank { MediaDetect.formatOf(streamUrl) },
+                    sourceHost = BrowserUrl.hostOf(streamUrl),
+                    origin = if (hls) ResourceOrigin.HLS else ResourceOrigin.SCRIPT,
+                    variants = variants,
+                    groupKey = MediaDetect.groupKey(streamUrl),
+                    referer = pageUrl,
+                    userAgent = userAgent,
+                    cookie = jar.first,
+                    cookieHost = if (jar.first.isNotBlank()) jar.second else "",
+                    engineId = engine.id,
+                    engineName = engine.name,
+                    addedAt = System.currentTimeMillis()
+                )
+                addOrUpdate(res)
+                if (MediaDetect.isManifest(streamUrl)) scheduleManifest(app, res) else scheduleHead(app, res)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun fetchPageHtml(pageUrl: String, userAgent: String, isPrivate: Boolean): String {
+        var conn: HttpURLConnection? = null
+        return try {
+            val c = URL(pageUrl).openConnection() as? HttpURLConnection ?: return ""
+            conn = c
+            c.connectTimeout = PROBE_CONNECT_MS
+            c.readTimeout = PROBE_READ_MS
+            c.instanceFollowRedirects = true
+            c.requestMethod = "GET"
+            c.setRequestProperty("User-Agent", userAgent.ifBlank { PreviewReader.USER_AGENT })
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+            if (!isPrivate) {
+                val jar = cookieJarFor(pageUrl, pageUrl)
+                val scoped = HeaderScope.cookieFor(
+                    jar.second.ifBlank { BrowserUrl.hostOf(pageUrl) },
+                    pageUrl,
+                    jar.first
+                )
+                if (scoped.isNotBlank()) c.setRequestProperty("Cookie", scoped)
+            }
+            if (c.responseCode !in 200..299) return ""
+            c.inputStream.use { input ->
+                val buf = ByteArray(16 * 1024)
+                val out = ByteArrayOutputStream()
+                var total = 0
+                val cap = 1_500_000
+                while (total < cap) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    total += n
+                }
+                String(out.toByteArray(), Charsets.UTF_8)
+            }
+        } catch (_: Throwable) {
+            ""
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     /** Page title, media element duration and video size, and verified content images from the page script. */
@@ -390,6 +488,8 @@ object MediaDetector {
                 cookie = res.cookie.ifBlank { old.cookie },
                 cookieHost = res.cookieHost.ifBlank { old.cookieHost },
                 authHeaders = res.authHeaders.ifBlank { old.authHeaders },
+                engineId = res.engineId.ifBlank { old.engineId },
+                engineName = res.engineName.ifBlank { old.engineName },
                 addedAt = old.addedAt
             )
             _resources.value = ArrayList(current).also { it[index] = merged }
@@ -851,17 +951,26 @@ object MediaDetector {
         _resources.value = _resources.value.filterNot { it.id == id }
     }
 
-    fun defaultVariant(r: DetectedResource): MediaVariant? {
-        val videos = r.variants.filter { !it.audioOnly }
-        return videos.maxWithOrNull(compareBy<MediaVariant> { it.height }.thenBy { it.bandwidthKbps })
-            ?: r.variants.firstOrNull { it.audioOnly }
+    fun defaultVariant(r: DetectedResource): MediaVariant? = DownloadPlanner.bestVariant(r.variants)
+
+    /** What the browser engine is doing, shown under the engine picker in the media panel. */
+    fun engineStatus(count: Int, siteHost: String): String {
+        val site = SiteEngines.engineForPage(if (siteHost.startsWith("http")) siteHost else "https://" + siteHost)
+        val name = site?.name ?: SiteEngines.HLS.name
+        return if (count > 0) name + " · " + count + " ready" else name + " · nothing detected yet"
     }
+
+    /** True when a download can really start: a plain link or at least one downloadable variant. */
+    fun isDownloadable(r: DetectedResource): Boolean =
+        r.refusal.isBlank() && r.drm.isBlank() &&
+            (r.variants.isEmpty() || r.variants.any { DownloadPlanner.variantAvailable(it) })
 
     fun queueSelected(
         context: Context,
         selected: List<DetectedResource>,
         chosenVariants: Map<String, String>,
-        customFileName: String = ""
+        customFileName: String = "",
+        engineChoice: String = "auto"
     ): QueueOutcome {
         val now = System.currentTimeMillis()
         val tasks = ArrayList<Task>()
@@ -870,37 +979,45 @@ object MediaDetector {
         val total = selected.size
         selected.forEachIndexed { index, r ->
             val refusal = r.refusal.ifBlank { r.drm }.ifBlank { MediaDetect.refusalFor(r.url) }
-            if (refusal.isNotBlank()) {
+            if (refusal.isNotBlank() || r.drm.isNotBlank()) {
                 refused++
                 return@forEachIndexed
             }
             val chosen = r.variants.firstOrNull { it.id == chosenVariants[r.id] } ?: defaultVariant(r)
-            var url = r.url
-            var formatId: String? = null
-            var mode = if (r.kind == ResourceKind.AUDIO) Mode.AUDIO else Mode.VIDEO
-            var quality = r.resolution
-            if (chosen != null) {
-                if (chosen.audioOnly) {
-                    mode = Mode.AUDIO
-                    url = chosen.url
-                    formatId = chosen.selector.ifBlank { null }
-                    quality = "audio"
-                } else if (chosen.selector.isNotBlank()) {
-                    url = r.url
-                    formatId = chosen.selector
-                    quality = if (chosen.height > 0) chosen.height.toString() + "p" else chosen.bandwidthKbps.toString() + "k"
-                } else {
-                    url = chosen.url
-                    formatId = null
-                    quality = if (chosen.height > 0) chosen.height.toString() + "p" else r.resolution
-                }
+            val page = r.referer.ifBlank { r.pageUrl }
+            val plan = DownloadPlanner.plan(
+                pageUrl = page,
+                mediaUrl = r.url,
+                chosen = chosen,
+                variants = r.variants,
+                resourceKind = r.kind,
+                resourceFormat = r.format,
+                engineId = r.engineId,
+                engineChoice = engineChoice
+            )
+            if (plan.refusal.isNotBlank()) {
+                refused++
+                return@forEachIndexed
             }
-            val jar = cookieJarFor(url, r.pageUrl.ifBlank { r.referer })
+            val url = plan.url
+            val formatId = plan.formatId
+            var mode = if (chosen?.audioOnly == true || r.kind == ResourceKind.AUDIO) Mode.AUDIO else Mode.VIDEO
+            if (plan.kind == PlanKind.YTDLP && r.kind == ResourceKind.AUDIO) mode = Mode.AUDIO
+            var quality = plan.quality.ifBlank { r.resolution }
+            if (quality.isBlank() && chosen != null) {
+                quality = if (chosen.audioOnly) "audio" else if (chosen.height > 0) chosen.height.toString() + "p" else ""
+            }
+            val jar = cookieJarFor(url, page)
             val taskCookie = jar.first.ifBlank { r.cookie }
             val taskCookieHost = if (jar.first.isNotBlank()) jar.second else r.cookieHost
             val taskAuth = authByUrl[url].orEmpty().ifBlank { r.authHeaders }
-            val stream = MediaDetect.isManifest(url) || r.origin == ResourceOrigin.HLS || r.origin == ResourceOrigin.DASH
-            val ext = MediaDetect.extensionOf(url)
+            val stream = plan.kind != PlanKind.DIRECT
+            val ext = when {
+                plan.kind == PlanKind.HLS || plan.kind == PlanKind.DASH || plan.kind == PlanKind.PAIR ->
+                    if (mode == Mode.AUDIO) "m4a" else "mp4"
+                plan.kind == PlanKind.YTDLP -> if (mode == Mode.AUDIO) "mp3" else "mp4"
+                else -> MediaDetect.extensionOf(url)
+            }
             val rawName = when {
                 customFileName.isNotBlank() && total == 1 -> customFileName.trim()
                 customFileName.isNotBlank() -> {
@@ -934,12 +1051,12 @@ object MediaDetector {
                     title = r.title,
                     fileName = name,
                     sizeBytes = r.sizeBytes,
-                    referer = r.referer.ifBlank { r.pageUrl },
+                    referer = page,
                     userAgent = r.userAgent,
                     cookie = taskCookie,
                     cookieHost = taskCookieHost,
                     authHeaders = taskAuth,
-                    direct = !stream,
+                    direct = plan.kind == PlanKind.DIRECT,
                     quality = quality,
                     createdAt = now
                 )

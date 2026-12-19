@@ -351,8 +351,9 @@ object Files {
         return name.ifEmpty { id.ifEmpty { "Chosen folder" } }
     }
 
+    /** Name of where downloads land, with no label prefix: the screens put their own label before it. */
     fun downloadFolderLabel(context: Context): String {
-        if (Prefs.downloadTree(context).isNotEmpty()) return "Chosen folder: " + treeLabel(context)
+        if (Prefs.downloadTree(context).isNotEmpty()) return treeLabel(context).ifBlank { "Chosen folder" }
         if (Prefs.privateFolder(context)) return "Private folder (app storage)"
         return "Movies/Suhub, Music/Suhub"
     }

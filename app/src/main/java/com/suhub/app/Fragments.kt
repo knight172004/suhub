@@ -5,7 +5,7 @@ package com.suhub.app
  * multiplier (2x to 30x like SoulBrowser).
  */
 object Fragments {
-    const val DEFAULT = 4
+    const val DEFAULT = 6
     const val MIN = 2
     const val MAX = 30
     val choices: List<Int> = listOf(2, 4, 6, 8, 10, 12, 16, 20, 24, 30)

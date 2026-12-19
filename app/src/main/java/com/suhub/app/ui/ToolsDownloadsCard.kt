@@ -201,6 +201,11 @@ fun DownloadToolsCard() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 12.sp
         )
+        Text(
+            text = "6x is a good default. Higher is faster, but some servers throttle above 8x.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().height(Tokens.Row.dp)

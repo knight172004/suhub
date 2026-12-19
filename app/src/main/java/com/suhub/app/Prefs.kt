@@ -56,6 +56,7 @@ object Prefs {
     private const val KEY_GESTURE_LEFT = "browser_gesture_left"
     private const val KEY_GESTURE_RIGHT = "browser_gesture_right"
     private const val KEY_GESTURE_LONG = "browser_gesture_long"
+    private const val KEY_BROWSER_ENGINE = "browser_engine"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -211,6 +212,17 @@ object Prefs {
     }
 
     fun browserDetect(context: Context): Boolean = store(context).getBoolean(KEY_DETECT, true)
+
+    /** Which engine a browser download uses: auto, suhub or ytdlp. */
+    fun browserEngine(context: Context): String {
+        val raw = store(context).getString(KEY_BROWSER_ENGINE, "auto") ?: "auto"
+        return if (raw == "suhub" || raw == "ytdlp") raw else "auto"
+    }
+
+    fun setBrowserEngine(context: Context, value: String) {
+        val clean = if (value == "suhub" || value == "ytdlp") value else "auto"
+        store(context).edit().putString(KEY_BROWSER_ENGINE, clean).apply()
+    }
 
     fun setBrowserDetect(context: Context, value: Boolean) {
         store(context).edit().putBoolean(KEY_DETECT, value).apply()
