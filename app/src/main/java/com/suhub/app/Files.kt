@@ -35,16 +35,7 @@ object Files {
 
     fun tempRoot(context: Context): File = File(context.filesDir, "downloads")
 
-    fun human(bytes: Long): String {
-        if (bytes <= 0L) return "0 B"
-        val kb = 1024.0
-        return when {
-            bytes < kb -> "$bytes B"
-            bytes < kb * kb -> String.format(Locale.US, "%.0f KB", bytes / kb)
-            bytes < kb * kb * kb -> String.format(Locale.US, "%.1f MB", bytes / (kb * kb))
-            else -> String.format(Locale.US, "%.2f GB", bytes / (kb * kb * kb))
-        }
-    }
+    fun human(bytes: Long): String = Transfer.human(bytes)
 
     fun mimeFor(name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
@@ -536,20 +527,6 @@ object Files {
         return before
     }
 
-    /** Clears the temporary download folders and returns the bytes freed. */
-    fun clearTemp(context: Context): Long {
-        val dir = tempRoot(context)
-        val before = dirSize(dir)
-        try {
-            dir.deleteRecursively()
-        } catch (_: Throwable) {
-        }
-        try {
-            dir.mkdirs()
-        } catch (_: Throwable) {
-        }
-        return before
-    }
 
     private fun oldLogFiles(context: Context): List<File> {
         val cutoff = System.currentTimeMillis() - LOG_MAX_AGE_MS

@@ -6,7 +6,6 @@ import kotlin.math.ceil
 
 /** One chosen DASH representation resolved into a playlist our segment fetcher can download. */
 data class DashPick(
-    val representationId: String = "",
     val segments: List<String> = emptyList(),
     val initUri: String = "",
     val durationSec: Long = 0L,
@@ -20,7 +19,6 @@ data class DashPick(
  * SegmentTimeline or a plain BaseURL file into the exact segment URLs, and refuses DRM.
  */
 object DashEngine {
-    private val attrRe = Regex("([A-Za-z0-9:_-]+)\\s*=\\s*\"([^\"]*)\"")
 
     private class Rep(
         val id: String,
@@ -34,12 +32,6 @@ object DashEngine {
         val setBody: String,
         val setAttrs: String
     )
-
-    private fun attrsOf(raw: String): Map<String, String> {
-        val out = HashMap<String, String>()
-        attrRe.findAll(raw).forEach { m -> out.putIfAbsent(m.groupValues[1], m.groupValues[2]) }
-        return out
-    }
 
     private fun audioCodec(codecs: String): Boolean {
         val c = codecs.lowercase(Locale.US)
@@ -58,13 +50,13 @@ object DashEngine {
         setRe.findAll(text).forEach { sm ->
             val setAttrs = sm.groupValues[1]
             val setBody = sm.groupValues[2]
-            val sa = attrsOf(setAttrs)
+            val sa = ManifestAttrs.of(setAttrs)
             val setMime = sa["MIMETYPE"].orEmpty()
             val setType = sa["CONTENTTYPE"].orEmpty().lowercase(Locale.US)
             val setCodecs = sa["CODECS"].orEmpty()
             val repRe = Regex("<Representation\\b([^>]*)(?:/>|>(.*?)</Representation>)", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
             repRe.findAll(setBody).forEach { rm ->
-                val a = attrsOf(rm.groupValues[1])
+                val a = ManifestAttrs.of(rm.groupValues[1])
                 val body = rm.groupValues.getOrNull(2).orEmpty()
                 val mime = a["MIMETYPE"].orEmpty().ifBlank { setMime }.lowercase(Locale.US)
                 val codecs = a["CODECS"].orEmpty().ifBlank { setCodecs }
@@ -123,7 +115,7 @@ object DashEngine {
         val baseTag = tagBody(combined, "BaseURL").trim()
         val mediaBase = if (baseTag.isNotBlank()) MediaDetect.resolveUrl(baseUrl, baseTag) ?: baseUrl else baseUrl
         val initTag = tagValue(combined, "Initialization")
-        val initSource = attrsOf(initTag)["sourceURL"].orEmpty().ifBlank {
+        val initSource = ManifestAttrs.of(initTag)["sourceURL"].orEmpty().ifBlank {
             Regex("sourceURL\\s*=\\s*\"([^\"]+)\"").find(tagBody(rep.body, "Initialization"))?.groupValues?.get(1).orEmpty()
         }
         val template = tagValue(combined, "SegmentTemplate")
@@ -132,7 +124,7 @@ object DashEngine {
         val initUri = if (initSource.isNotBlank()) MediaDetect.resolveUrl(mediaBase, initSource).orEmpty() else ""
         val segments = ArrayList<String>()
         if (template.isNotBlank()) {
-            val ta = attrsOf(template)
+            val ta = ManifestAttrs.of(template)
             val media = ta["media"].orEmpty()
             val init = ta["initialization"].orEmpty()
             val timescale = ta["timescale"]?.toLongOrNull() ?: 1L
@@ -147,7 +139,7 @@ object DashEngine {
                 var time = 0L
                 var number = startNumber
                 for (s in segs) {
-                    val a = attrsOf(s.groupValues[1])
+                    val a = ManifestAttrs.of(s.groupValues[1])
                     val d = a["d"]?.toLongOrNull() ?: 0L
                     val r = a["r"]?.toIntOrNull() ?: 0
                     val t = a["t"]?.toLongOrNull()
@@ -168,7 +160,7 @@ object DashEngine {
             } else if (media.isNotBlank() && !media.contains("\$Number") && !media.contains("\$Time")) {
                 segments.add(MediaDetect.resolveUrl(mediaBase, fillTemplate(media, rep.id, rep.bandwidth, startNumber, 0L)).orEmpty())
             }
-            return DashPick(rep.id, segments.filter { it.isNotBlank() }, initFinal, durationSec, rep.mime)
+            return DashPick(segments.filter { it.isNotBlank() }, initFinal, durationSec, rep.mime)
         }
         if (listBody.isNotBlank()) {
             val init = tagBody(listBody, "Initialization")
@@ -177,18 +169,18 @@ object DashEngine {
                 if (u.isBlank()) "" else MediaDetect.resolveUrl(mediaBase, u).orEmpty()
             }
             Regex("<SegmentURL\\b([^>]*)/?>", RegexOption.IGNORE_CASE).findAll(listBody).forEach { m ->
-                val media = attrsOf(m.groupValues[1])["media"].orEmpty()
+                val media = ManifestAttrs.of(m.groupValues[1])["media"].orEmpty()
                 if (media.isNotBlank()) {
                     MediaDetect.resolveUrl(mediaBase, media)?.let { segments.add(it) }
                 }
             }
-            return DashPick(rep.id, segments, initFinal, durationSec, rep.mime)
+            return DashPick(segments, initFinal, durationSec, rep.mime)
         }
         if (baseTag.isNotBlank()) {
             segments.add(mediaBase)
-            return DashPick(rep.id, segments, "", durationSec, rep.mime)
+            return DashPick(segments, "", durationSec, rep.mime)
         }
-        return DashPick(rep.id, emptyList(), "", durationSec, rep.mime, "Unavailable manifest: DASH representation has no segment URLs")
+        return DashPick(emptyList(), "", durationSec, rep.mime, "Unavailable manifest: DASH representation has no segment URLs")
     }
 
     /**
@@ -223,10 +215,4 @@ object DashEngine {
         return resolveSegments(text, baseUrl, chosen, durationSec)
     }
 
-    fun pickForChosen(text: String, baseUrl: String, chosen: com.suhub.app.browser.MediaVariant): DashPick {
-        val reps = parseReps(text)
-        val match = reps.firstOrNull { !chosen.audioOnly && chosen.height > 0 && it.height == chosen.height && !it.audioOnly }
-            ?: reps.firstOrNull { !chosen.audioOnly && it.bandwidth / 1000 == chosen.bandwidthKbps && !it.audioOnly }
-        return pick(text, baseUrl, match?.height ?: chosen.height, chosen.audioOnly)
-    }
 }

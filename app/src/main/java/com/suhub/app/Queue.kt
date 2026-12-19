@@ -64,6 +64,8 @@ object Queue {
     }
 
     fun cancel(id: String) = set { it.cancel(id) }
+    fun pause(id: String) = set { it.pause(id) }
+    fun resume(id: String) = set { it.resume(id) }
     fun retry(id: String) = set { it.retry(id) }
     fun remove(id: String) = set { it.remove(id) }
     fun clearFinished() = set { it.clearFinished() }
@@ -77,15 +79,9 @@ object Queue {
     fun hasActive(): Boolean = _state.value.hasActive()
     fun statusOf(id: String): TaskStatus? = _state.value.statusOf(id)
 
-    /** The waiting, running or finished task with the same link and format, if any. */
+    /** The waiting, paused, running or finished task with the same link and format, if any. */
     fun findDuplicate(url: String, mode: Mode, formatId: String?, direct: Boolean): Task? {
         val wanted = Duplicates.key(url, mode, formatId, direct)
         return _state.value.tasks.firstOrNull { Duplicates.isBlocked(it.status) && Duplicates.key(it) == wanted }
-    }
-
-    /** Any row with the same link and format, whatever its status; a failed row is reused on add. */
-    fun findAnyRow(url: String, mode: Mode, formatId: String?, direct: Boolean): Task? {
-        val wanted = Duplicates.key(url, mode, formatId, direct)
-        return _state.value.tasks.firstOrNull { Duplicates.key(it) == wanted }
     }
 }

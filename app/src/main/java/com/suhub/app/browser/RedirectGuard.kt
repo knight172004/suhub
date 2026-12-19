@@ -47,7 +47,6 @@ data class GuardDecision(
     val destHost: String,
     val reason: String
 ) {
-    val intercepted: Boolean get() = verdict != GuardVerdict.ALLOW
 }
 
 /**

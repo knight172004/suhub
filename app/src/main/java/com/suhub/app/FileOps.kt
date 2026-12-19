@@ -312,9 +312,10 @@ object FileOps {
             val savedName = Files.queryDisplayName(context, created)?.ifBlank { name } ?: name
             FileRef(created.toString(), savedName, written, "Chosen folder")
         } catch (_: Throwable) {
-            if (docUri != null) {
+            val created = docUri
+            if (created != null) {
                 try {
-                    DocumentsContract.deleteDocument(resolver, docUri!!)
+                    DocumentsContract.deleteDocument(resolver, created)
                 } catch (_: Throwable) {
                 }
             }

@@ -2,6 +2,7 @@ package com.suhub.app
 
 import com.suhub.app.browser.MediaDetect
 import com.suhub.app.browser.MediaVariant
+import java.io.File
 import java.util.Locale
 
 /** One segment of an HLS media playlist, resolved against the playlist URL. */
@@ -25,12 +26,31 @@ data class MediaPlaylist(
     val refusal: String = ""
 )
 
+/** Segment checkpoint for a paused or killed Suhub HLS/DASH download; kept in the task temp folder. */
+object HlsCheckpoint {
+    fun read(doneFile: File, total: Int): Int {
+        if (total <= 0 || !doneFile.exists()) return 0
+        val raw = try {
+            doneFile.readText().trim()
+        } catch (_: Throwable) {
+            return 0
+        }
+        return raw.toIntOrNull()?.coerceIn(0, total) ?: 0
+    }
+
+    fun write(doneFile: File, done: Int) {
+        try {
+            doneFile.writeText(done.toString())
+        } catch (_: Throwable) {
+        }
+    }
+}
+
 /**
  * Our own HLS engine (no yt-dlp): parses playlists, refuses webp/image/storyboard renditions,
  * lists every real video variant and prepares a media playlist ready for the segment downloader.
  */
 object HlsEngine {
-    const val REFUSE_ENCRYPTED = "Encrypted HLS stream (AES-128), cannot download"
     const val REFUSE_DRM = "DRM protected: Suhub identifies it and never bypasses it."
     const val REFUSE_EMPTY = "Unavailable manifest: no media segments"
     const val REFUSE_NESTED = "Unavailable manifest: nested playlists"
@@ -80,17 +100,6 @@ object HlsEngine {
         variants.filter { !it.audioOnly && it.refusal.isBlank() && !isImageRendition(it.url, it.codecs, it.label) }
             .maxWithOrNull(compareBy<MediaVariant> { it.height }.thenBy { it.bandwidthKbps })
 
-    private fun attrsOf(raw: String): Map<String, String> {
-        val out = HashMap<String, String>()
-        val re = Regex("([A-Za-z0-9:_-]+)\\s*=\\s*(?:\"([^\"]*)\"|([^,\\s>]*))")
-        re.findAll(raw).forEach { m ->
-            val key = m.groupValues[1].uppercase(Locale.US)
-            val value = m.groupValues[2].ifEmpty { m.groupValues[3] }
-            if (!out.containsKey(key)) out[key] = value
-        }
-        return out
-    }
-
     /** Parses a media playlist into segment URLs, init segment, duration, AES-128 key info and refusal. */
     fun parseMediaPlaylist(text: String, baseUrl: String): MediaPlaylist {
         val trimmed = text.trim()
@@ -124,11 +133,11 @@ object HlsEngine {
                     nextSeq = line.substringAfter(':').trim().toLongOrNull() ?: 0L
                 line.startsWith("#EXT-X-ENDLIST") -> endList = true
                 line.startsWith("#EXT-X-MAP:") -> {
-                    val uri = attrsOf(line.substringAfter(':').trim())["URI"].orEmpty()
+                    val uri = ManifestAttrs.of(line.substringAfter(':').trim())["URI"].orEmpty()
                     if (uri.isNotBlank()) initUri = MediaDetect.resolveUrl(baseUrl, uri).orEmpty()
                 }
                 line.startsWith("#EXT-X-KEY:") -> {
-                    val attrs = attrsOf(line.substringAfter(':').trim())
+                    val attrs = ManifestAttrs.of(line.substringAfter(':').trim())
                     val method = attrs["METHOD"].orEmpty().uppercase(Locale.US)
                     val keyFormat = attrs["KEYFORMAT"].orEmpty()
                     val formatOk = keyFormat.isBlank() || keyFormat.equals("identity", ignoreCase = true)

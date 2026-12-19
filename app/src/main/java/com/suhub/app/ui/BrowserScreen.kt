@@ -111,7 +111,6 @@ import com.suhub.app.Tokens
 import com.suhub.app.browser.AdBlocker
 import com.suhub.app.browser.AdRules
 import com.suhub.app.browser.AdSiteAction
-import com.suhub.app.browser.BrowserBack
 import com.suhub.app.browser.BrowserController
 import com.suhub.app.browser.BrowserHandoff
 import com.suhub.app.browser.BrowserLayout
@@ -160,7 +159,9 @@ fun BrowserScreen(controller: BrowserController, onOpenTab: (Int) -> Unit = {}) 
         if (status == null) {
             delay(1500)
             DownloadFeed.dismiss(b.taskId)
-        } else if (status == TaskStatus.DONE || status == TaskStatus.FAILED || status == TaskStatus.CANCELLED) {
+        } else if (status == TaskStatus.DONE || status == TaskStatus.FAILED ||
+            status == TaskStatus.CANCELLED || status == TaskStatus.PAUSED
+        ) {
             delay(4500)
             DownloadFeed.dismiss(b.taskId)
         }
@@ -1043,6 +1044,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 private fun DownloadBar(task: Task, title: String, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val statusText = when (task.status) {
         TaskStatus.QUEUED -> "Waiting"
+        TaskStatus.PAUSED -> "Paused"
         TaskStatus.RUNNING -> "Downloading " + com.suhub.app.Format.percent(task.progress)
         TaskStatus.DONE -> "Downloaded"
         TaskStatus.FAILED -> "Failed"
@@ -1089,9 +1091,10 @@ private fun DownloadBar(task: Task, title: String, onOpen: () -> Unit, onDismiss
                 }
             }
             if (task.status == TaskStatus.RUNNING) {
-                LinearProgressIndicator(
-                    progress = task.progress.coerceIn(0f, 1f),
-                    modifier = Modifier.fillMaxWidth().padding(end = Tokens.Space8.dp).height(4.dp)
+                SmoothProgress(
+                    progress = task.progress,
+                    modifier = Modifier.padding(end = Tokens.Space8.dp),
+                    thickness = 4
                 )
             }
         }

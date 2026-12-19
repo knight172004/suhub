@@ -44,7 +44,8 @@ object HlsDownloader {
         try {
             execute(context, task, tempDir, notify)
         } catch (t: Throwable) {
-            if (Queue.statusOf(task.id) != TaskStatus.CANCELLED) {
+            val status = Queue.statusOf(task.id)
+            if (status != TaskStatus.CANCELLED && status != TaskStatus.PAUSED) {
                 if (Prefs.wifiOnly(context) && !Net.isWifi(context)) {
                     Queue.update(task.id) {
                         it.copy(status = TaskStatus.QUEUED, progress = 0f, speed = "", eta = -1L, error = null)
@@ -114,6 +115,7 @@ object HlsDownloader {
             Queue.cancel(task.id)
             return
         }
+        if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
         val inputs = ArrayList<File>()
         inputs.add(videoFile)
         if (audioFile.exists() && audioFile.length() > 0L) inputs.add(audioFile)
@@ -127,6 +129,8 @@ object HlsDownloader {
             muxedOk = mergeWithFfmpeg(context, inputs, merged, task.mode == Mode.AUDIO)
             if (!muxedOk) muxedOk = MediaRemux.toMp4(inputs, merged) && merged.length() > 0L
         }
+        if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
+        if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
         val output = if (muxedOk && merged.length() > 0L) merged else videoFile
         val requested = task.fileName.ifBlank { task.title.ifBlank { "video" } + "." + wantedExt }
         val name = if (muxedOk) withExtension(requested, wantedExt) else withExtension(requested, "ts")
@@ -177,7 +181,7 @@ object HlsDownloader {
         val conn = open(task, url, null)
         return try {
             val code = conn.responseCode
-            if (code !in 200..299) throw IOException(httpError(conn))
+            if (code !in 200..299) throw IOException(DownloadErrors.httpError(conn))
             val contentType = conn.contentType.orEmpty().lowercase(Locale.US)
             val text = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
             val base = conn.url?.toString() ?: url
@@ -216,7 +220,7 @@ object HlsDownloader {
                 val conn = open(task, url, null)
                 try {
                     val code = conn.responseCode
-                    if (code !in 200..299) throw IOException(httpError(conn))
+                    if (code !in 200..299) throw IOException(DownloadErrors.httpError(conn))
                     val base = conn.url?.toString() ?: url
                     lastUrl.set(base)
                     return conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
@@ -228,6 +232,8 @@ object HlsDownloader {
                 }
             } catch (t: Throwable) {
                 last = t
+                val status = Queue.statusOf(task.id)
+                if (status == TaskStatus.CANCELLED || status == TaskStatus.PAUSED) throw t
                 if (attempt >= MAX_ATTEMPTS) throw t
                 delay(RETRY_DELAY_MS * attempt)
             }
@@ -244,19 +250,39 @@ object HlsDownloader {
         spanPercent: Int,
         keyCache: HashMap<String, ByteArray>
     ) {
-        if (outFile.exists()) outFile.delete()
         val total = playlist.segments.size.coerceAtLeast(1)
+        val doneFile = File(outFile.parentFile, outFile.name + ".done")
+        val startDone = if (outFile.exists() && outFile.length() > 0L) {
+            HlsCheckpoint.read(doneFile, total)
+        } else {
+            0
+        }
+        if (startDone >= total && outFile.exists() && outFile.length() > 0L) {
+            val pct = basePercent + spanPercent
+            Queue.update(task.id, save = false) { it.copy(progress = (pct / 100f).coerceIn(0f, 1f)) }
+            notify(task.title, pct, "")
+            return
+        }
         val tmp = File(outFile.parentFile, outFile.name + ".seg")
         val startedAt = System.currentTimeMillis()
-        var downloaded = 0L
-        FileOutputStream(outFile, false).use { out ->
-            if (playlist.initUri.isNotBlank() && BrowserUrl.isHttp(playlist.initUri)) {
+        var downloaded = if (startDone > 0) outFile.length() else 0L
+        if (startDone == 0) {
+            try {
+                doneFile.delete()
+            } catch (_: Throwable) {
+            }
+        }
+        FileOutputStream(outFile, startDone > 0).use { out ->
+            if (startDone == 0 && playlist.initUri.isNotBlank() && BrowserUrl.isHttp(playlist.initUri)) {
                 val init = fetchWithRetry(task, playlist.initUri, null)
                 out.write(init)
                 downloaded += init.size.toLong()
             }
             for ((index, segment) in playlist.segments.withIndex()) {
-                if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) throw IOException("Cancelled")
+                if (index < startDone) continue
+                val status = Queue.statusOf(task.id)
+                if (status == TaskStatus.CANCELLED) throw IOException("Cancelled")
+                if (status == TaskStatus.PAUSED) throw IOException("Paused")
                 val raw = fetchWithRetry(task, segment.uri, segment.byteRange.takeIf { it.isNotBlank() })
                 val bytes = if (segment.keyUri.isBlank()) {
                     raw
@@ -269,6 +295,7 @@ object HlsDownloader {
                 tmp.writeBytes(bytes)
                 tmp.inputStream().use { it.copyTo(out, BUFFER) }
                 downloaded += bytes.size.toLong()
+                HlsCheckpoint.write(doneFile, index + 1)
                 try {
                     tmp.delete()
                 } catch (_: Throwable) {
@@ -299,6 +326,9 @@ object HlsDownloader {
         spanPercent: Int
     ) {
         val bytes = fetchWithRetry(task, url, range)
+        val status = Queue.statusOf(task.id)
+        if (status == TaskStatus.PAUSED) throw IOException("Paused")
+        if (status == TaskStatus.CANCELLED) throw IOException("Cancelled")
         outFile.writeBytes(bytes)
         val pct = basePercent + spanPercent
         Queue.update(task.id, save = false) { it.copy(progress = (pct / 100f).coerceIn(0f, 1f)) }
@@ -312,7 +342,8 @@ object HlsDownloader {
             try {
                 return fetchBytes(task, url, range)
             } catch (t: Throwable) {
-                if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) throw t
+                val status = Queue.statusOf(task.id)
+                if (status == TaskStatus.CANCELLED || status == TaskStatus.PAUSED) throw t
                 if (attempt >= MAX_ATTEMPTS) throw t
                 delay(RETRY_DELAY_MS * attempt)
             }
@@ -323,12 +354,14 @@ object HlsDownloader {
         val conn = open(task, url, range)
         return try {
             val code = conn.responseCode
-            if (code !in 200..299) throw IOException(httpError(conn))
+            if (code !in 200..299) throw IOException(DownloadErrors.httpError(conn))
             val out = ByteArrayOutputStream()
             conn.inputStream.use { input ->
                 val buf = ByteArray(BUFFER)
                 while (true) {
-                    if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) throw IOException("Cancelled")
+                    val status = Queue.statusOf(task.id)
+                    if (status == TaskStatus.CANCELLED) throw IOException("Cancelled")
+                    if (status == TaskStatus.PAUSED) throw IOException("Paused")
                     val n = input.read(buf)
                     if (n <= 0) break
                     out.write(buf, 0, n)
@@ -479,18 +512,4 @@ object HlsDownloader {
         return clean + "." + ext
     }
 
-    private fun httpError(conn: HttpURLConnection): String {
-        val code = conn.responseCode
-        val reason = conn.responseMessage.orEmpty().trim()
-        val raw = conn.errorStream?.let { stream ->
-            try {
-                stream.use { it.readBytes().toString(Charsets.UTF_8) }
-            } catch (_: Throwable) {
-                ""
-            }
-        }.orEmpty()
-        val serverLine = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
-        val head = if (reason.isBlank()) "HTTP " + code else "HTTP " + code + " " + reason
-        return if (serverLine.isBlank()) head else head + ": " + serverLine.take(100)
-    }
 }

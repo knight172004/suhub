@@ -133,16 +133,7 @@ object DownloadPlanner {
         return if (v.audioOnly) "Audio" else "Stream"
     }
 
-    fun sizeLabel(bytes: Long): String {
-        if (bytes <= 0L) return ""
-        val kb = 1024.0
-        return when {
-            bytes < kb -> bytes.toString() + " B"
-            bytes < kb * kb -> String.format(Locale.US, "%.0f KB", bytes / kb)
-            bytes < kb * kb * kb -> String.format(Locale.US, "%.1f MB", bytes / (kb * kb))
-            else -> String.format(Locale.US, "%.2f GB", bytes / (kb * kb * kb))
-        }
-    }
+    fun sizeLabel(bytes: Long): String = if (bytes <= 0L) "" else Transfer.human(bytes)
 
     /** One line of the facts a variant row shows: engine, type, format, resolution, bitrate, size. */
     fun variantFacts(v: MediaVariant): String {

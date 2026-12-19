@@ -86,7 +86,10 @@ fun TabsOverlay(controller: BrowserController, onClose: () -> Unit) {
             Spacer(Modifier.height(Tokens.Space16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Tabs", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("Tabs", fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                     Text(
                         text = TabsModel.heading(tabs.size) + " · long press a tab for more",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -136,7 +139,7 @@ fun TabsOverlay(controller: BrowserController, onClose: () -> Unit) {
                 OutlinedButton(
                     onClick = { controller.closeAllTabs() },
                     enabled = tabs.isNotEmpty(),
-                    modifier = Modifier.height(36.dp)
+                    modifier = Modifier.height(Tokens.ButtonCompact.dp)
                 ) { Text("Close all") }
             }
             Spacer(Modifier.height(Tokens.Space8.dp))

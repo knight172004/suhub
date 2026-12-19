@@ -47,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -179,15 +178,7 @@ fun LibraryScreen(
     ) {
         item {
             Spacer(Modifier.height(Tokens.Space20.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Library",
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+            ScreenHeader(title = "Library") {
                 IconButton(onClick = {
                     Haptics.tap(view)
                     searchOpen = true
@@ -196,7 +187,7 @@ fun LibraryScreen(
                 }
                 Box {
                     TextButton(onClick = { sortMenu = true }) {
-                        Text(sort.label)
+                        Text(sort.label, maxLines = 1)
                         Icon(
                             imageVector = Icons.Filled.ArrowDropDown,
                             contentDescription = "Sort",

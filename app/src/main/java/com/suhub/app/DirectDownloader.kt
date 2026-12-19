@@ -48,7 +48,7 @@ object DirectDownloader {
             val probe = open(task, connections, task.id, if (count > 1) "bytes=0-" else null)
             conn = probe
             val code = probe.responseCode
-            if (code !in 200..299) throw IOException(httpError(probe))
+            if (code !in 200..299) throw IOException(DownloadErrors.httpError(probe))
             val sourceHash = Checksum.fromHeaders(
                 probe.getHeaderField("Content-MD5"),
                 probe.getHeaderField("Repr-Digest"),
@@ -80,7 +80,7 @@ object DirectDownloader {
                     val single = open(task, connections, task.id, null)
                     conn = single
                     val singleCode = single.responseCode
-                    if (singleCode !in 200..299) throw IOException(httpError(single))
+                    if (singleCode !in 200..299) throw IOException(DownloadErrors.httpError(single))
                     val checked = streamSingle(
                         context, task, single, outFile, single.contentLengthLong, sourceHash, notify
                     )
@@ -97,6 +97,7 @@ object DirectDownloader {
                 Queue.cancel(task.id)
                 return
             }
+            if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
             val name = Files.safeName(if (task.fileName.isNotBlank()) task.fileName else MediaClassifier.fileName(disposition, finalUrl))
             val saved = Files.exportDirect(context, outFile, name)
             val title = name.substringBeforeLast('.', name).ifBlank { task.title.ifBlank { name } }
@@ -124,7 +125,8 @@ object DirectDownloader {
             Queue.snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(context, it) }
             notify(title, 100, "")
         } catch (t: Throwable) {
-            if (Queue.statusOf(task.id) != TaskStatus.CANCELLED) {
+            val status = Queue.statusOf(task.id)
+            if (status != TaskStatus.CANCELLED && status != TaskStatus.PAUSED) {
                 if (Prefs.wifiOnly(context) && !Net.isWifi(context)) {
                     Queue.update(task.id) {
                         it.copy(status = TaskStatus.QUEUED, progress = 0f, speed = "", eta = -1L, error = null)
@@ -168,7 +170,9 @@ object DirectDownloader {
             outFile.outputStream().use { output ->
                 val buf = ByteArray(BUFFER)
                 while (true) {
-                    if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) throw IOException("Cancelled")
+                    val status = Queue.statusOf(task.id)
+                    if (status == TaskStatus.CANCELLED) throw IOException("Cancelled")
+                    if (status == TaskStatus.PAUSED) throw IOException("Paused")
                     if (Prefs.wifiOnly(context) && !Net.isWifi(context)) throw IOException("WIFI_LOST")
                     val read = input.read(buf)
                     if (read <= 0) break
@@ -187,7 +191,9 @@ object DirectDownloader {
                 }
             }
         }
-        if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) throw IOException("Cancelled")
+        val endStatus = Queue.statusOf(task.id)
+        if (endStatus == TaskStatus.CANCELLED) throw IOException("Cancelled")
+        if (endStatus == TaskStatus.PAUSED) throw IOException("Paused")
         if (sourceHash != null && digest != null) {
             val actual = Checksum.hex(digest.digest())
             if (!Checksum.matches(sourceHash, actual)) {
@@ -210,7 +216,11 @@ object DirectDownloader {
         connections: ConcurrentHashMap<String, HttpURLConnection>,
         notify: (String, Int, String) -> Unit
     ): Boolean {
-        val progress = AtomicLong(0L)
+        val prior = segments.sumOf { segment ->
+            val part = partFile(tempDir, segment.index)
+            if (part.exists()) part.length().coerceAtMost(segment.length) else 0L
+        }
+        val progress = AtomicLong(prior)
         val meter = ProgressMeter(total)
         val startedAt = System.currentTimeMillis()
         val limitBytes = SpeedLimit.bytesPerSec(Prefs.speedLimitKbps(context))
@@ -240,8 +250,12 @@ object DirectDownloader {
                                         FileOutputStream(part, true).use { output ->
                                             val buf = ByteArray(BUFFER)
                                             while (true) {
-                                                if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) {
+                                                val status = Queue.statusOf(task.id)
+                                                if (status == TaskStatus.CANCELLED) {
                                                     throw IOException("Cancelled")
+                                                }
+                                                if (status == TaskStatus.PAUSED) {
+                                                    throw IOException("Paused")
                                                 }
                                                 if (Prefs.wifiOnly(context) && !Net.isWifi(context)) {
                                                     throw IOException("WIFI_LOST")
@@ -278,7 +292,8 @@ object DirectDownloader {
                             } catch (r: RangeUnsupported) {
                                 throw r
                             } catch (t: Throwable) {
-                                if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) throw t
+                                val status = Queue.statusOf(task.id)
+                                if (status == TaskStatus.CANCELLED || status == TaskStatus.PAUSED) throw t
                                 if (Prefs.wifiOnly(context) && !Net.isWifi(context)) throw t
                                 if (attempt >= Segments.MAX_ATTEMPTS) throw t
                                 delay(RETRY_DELAY_MS * attempt)
@@ -373,18 +388,4 @@ object DirectDownloader {
 
     private fun partFile(tempDir: File, index: Int): File = File(tempDir, "direct.part.$index")
 
-    private fun httpError(conn: HttpURLConnection): String {
-        val code = conn.responseCode
-        val reason = conn.responseMessage.orEmpty().trim()
-        val raw = conn.errorStream?.let { stream ->
-            try {
-                stream.use { it.readBytes().toString(Charsets.UTF_8) }
-            } catch (_: Throwable) {
-                ""
-            }
-        }.orEmpty()
-        val serverLine = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
-        val head = if (reason.isBlank()) "HTTP $code" else "HTTP $code $reason"
-        return if (serverLine.isBlank()) head else head + ": " + serverLine.take(100)
-    }
 }

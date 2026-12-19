@@ -4,6 +4,7 @@ import com.suhub.app.FormatSelect
 import com.suhub.app.HlsEngine
 import java.net.URL
 import java.net.URLDecoder
+import com.suhub.app.ManifestAttrs
 import java.util.Locale
 
 enum class ResourceKind(val label: String) { VIDEO("Video"), AUDIO("Audio"), IMAGE("Image"), OTHER("Other") }
@@ -380,17 +381,6 @@ object MediaDetect {
         return out.values.toList()
     }
 
-    private fun attrsOf(tag: String): Map<String, String> {
-        val out = HashMap<String, String>()
-        val re = Regex("""([A-Za-z0-9:_-]+)\s*=\s*(?:"([^"]*)"|([^,\s>]*))""")
-        re.findAll(tag).forEach { m ->
-            val key = m.groupValues[1].uppercase(Locale.US)
-            val value = m.groupValues[2].ifEmpty { m.groupValues[3] }
-            if (!out.containsKey(key)) out[key] = value
-        }
-        return out
-    }
-
     fun hasAudioCodec(codecs: String): Boolean {
         val c = codecs.lowercase(Locale.US)
         return c.contains("mp4a") || c.contains("ac-3") || c.contains("ac3") || c.contains("ec-3") ||
@@ -429,7 +419,7 @@ object MediaDetect {
         lines.forEach { raw ->
             val line = raw.trim()
             if (line.startsWith("#EXT-X-MEDIA:", true)) {
-                val a = attrsOf(line.substringAfter("#EXT-X-MEDIA:"))
+                val a = ManifestAttrs.of(line.substringAfter("#EXT-X-MEDIA:"))
                 if (a["TYPE"].orEmpty().equals("AUDIO", true)) audioTracks.add(a to a["URI"].orEmpty())
             }
         }
@@ -441,12 +431,12 @@ object MediaDetect {
         while (i < lines.size) {
             val line = lines[i].trim()
             if (line.startsWith("#EXT-X-IMAGE-STREAM-INF", true)) {
-                val a = attrsOf(line.substringAfter(':').trim())
+                val a = ManifestAttrs.of(line.substringAfter(':').trim())
                 skipped.add(HlsEngine.imageName(a["CODECS"].orEmpty(), a["URI"].orEmpty()))
             } else if (line.startsWith("#EXT-X-I-FRAME-STREAM-INF", true)) {
                 skipped.add("storyboard")
             } else if (line.startsWith("#EXT-X-STREAM-INF", true)) {
-                val a = attrsOf(line.substringAfter("#EXT-X-STREAM-INF:"))
+                val a = ManifestAttrs.of(line.substringAfter("#EXT-X-STREAM-INF:"))
                 val bandwidth = a["BANDWIDTH"]?.toIntOrNull() ?: a["AVERAGE-BANDWIDTH"]?.toIntOrNull() ?: 0
                 val res = a["RESOLUTION"].orEmpty()
                 val width = res.substringBefore('x').toIntOrNull() ?: 0
@@ -556,11 +546,11 @@ object MediaDetect {
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
         setRe.findAll(text).forEach { setMatch ->
-            val setAttrs = attrsOf(setMatch.groupValues[1])
+            val setAttrs = ManifestAttrs.of(setMatch.groupValues[1])
             val body = setMatch.groupValues[2]
             val repRe = Regex("""<Representation\b([^>]*)>""", RegexOption.IGNORE_CASE)
             repRe.findAll(body).forEach { repMatch ->
-                val a = attrsOf(repMatch.groupValues[1])
+                val a = ManifestAttrs.of(repMatch.groupValues[1])
                 val mime = a["MIMETYPE"].orEmpty().ifBlank { setAttrs["MIMETYPE"].orEmpty() }.lowercase(Locale.US)
                 val contentType = setAttrs["CONTENTTYPE"].orEmpty().lowercase(Locale.US)
                 val codecs = a["CODECS"].orEmpty().ifBlank { setAttrs["CODECS"].orEmpty() }
@@ -651,9 +641,4 @@ object MediaDetect {
         else -> "Not downloadable"
     }
 
-    fun hasExpiringParams(url: String): Boolean {
-        val q = url.lowercase(Locale.US)
-        return q.contains("expire=") || q.contains("expires=") || q.contains("token=") ||
-            q.contains("sig=") || q.contains("hdnts=")
-    }
 }

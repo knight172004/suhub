@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,7 +34,7 @@ fun ToolsScreen(themeMode: String, onThemeModeChange: (String) -> Unit, onOpenBr
             .padding(horizontal = Tokens.Space20.dp)
     ) {
         Spacer(Modifier.height(Tokens.Space20.dp))
-        Text(text = "Tools", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        ScreenHeader(title = "Tools")
         Spacer(Modifier.height(Tokens.Space16.dp))
         ToolsCentreCard(onOpenBrowser = onOpenBrowser)
         AdBlockerCard()

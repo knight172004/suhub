@@ -64,9 +64,6 @@ interface BrowserDao {
     @Query("SELECT * FROM browser_history ORDER BY time DESC, rowId DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<BrowserHistoryEntity>
 
-    @Query("SELECT * FROM browser_history WHERE url_hash = :hash LIMIT 1")
-    suspend fun historyByHash(hash: String): BrowserHistoryEntity?
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHistory(row: BrowserHistoryEntity)
 
@@ -78,9 +75,6 @@ interface BrowserDao {
 
     @Query("DELETE FROM browser_history WHERE rowId NOT IN (SELECT rowId FROM browser_history ORDER BY time DESC, rowId DESC LIMIT :keep)")
     suspend fun trimHistory(keep: Int)
-
-    @Query("SELECT COUNT(*) FROM browser_history")
-    suspend fun historyCount(): Int
 
     @Query("SELECT * FROM browser_bookmarks ORDER BY time DESC, rowId DESC")
     suspend fun bookmarks(): List<BookmarkEntity>
@@ -94,12 +88,6 @@ interface BrowserDao {
     @Query("DELETE FROM browser_bookmarks WHERE url_hash = :hash")
     suspend fun deleteBookmark(hash: String)
 
-    @Query("DELETE FROM browser_bookmarks")
-    suspend fun clearBookmarks()
-
-    @Query("SELECT COUNT(*) FROM browser_bookmarks")
-    suspend fun bookmarkCount(): Int
-
     @Query("SELECT * FROM browser_sites ORDER BY position ASC")
     suspend fun sites(): List<SiteEntity>
 
@@ -108,9 +96,6 @@ interface BrowserDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSites(rows: List<SiteEntity>)
-
-    @Query("SELECT COUNT(*) FROM browser_sites")
-    suspend fun siteCount(): Int
 
     @Query("SELECT * FROM session_tabs ORDER BY position ASC")
     suspend fun session(): List<SessionTabEntity>
@@ -121,8 +106,6 @@ interface BrowserDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(rows: List<SessionTabEntity>)
 
-    @Query("SELECT COUNT(*) FROM session_tabs")
-    suspend fun sessionCount(): Int
 }
 
 @Dao

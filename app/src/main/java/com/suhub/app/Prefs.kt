@@ -57,15 +57,12 @@ object Prefs {
     private const val KEY_GESTURE_RIGHT = "browser_gesture_right"
     private const val KEY_GESTURE_LONG = "browser_gesture_long"
     private const val KEY_BROWSER_ENGINE = "browser_engine"
+    private const val KEY_TEXT_ZOOM = "page_text_zoom"
 
     private fun store(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 
     fun lightTheme(context: Context): Boolean = store(context).getBoolean(KEY_LIGHT, false)
-
-    fun setLightTheme(context: Context, light: Boolean) {
-        setThemeMode(context, if (light) ThemeMode.LIGHT else ThemeMode.DARK)
-    }
 
     /** One of dark, black, light or wallpaper; old installs follow the old light switch. */
     fun themeMode(context: Context): String {
@@ -271,6 +268,14 @@ object Prefs {
         store(context).edit().putString(KEY_TRANSLATE_LANG, lang.trim()).apply()
     }
 
+    /** Page text zoom in percent, 80 to 160, default 100. */
+    fun pageTextZoom(context: Context): Int =
+        store(context).getInt(KEY_TEXT_ZOOM, 100).coerceIn(80, 160)
+
+    fun setPageTextZoom(context: Context, percent: Int) {
+        store(context).edit().putInt(KEY_TEXT_ZOOM, percent.coerceIn(80, 160)).apply()
+    }
+
     /** Blocks images on every site; per-site image switches still apply on top. */
     fun imagesBlockedAll(context: Context): Boolean = store(context).getBoolean(KEY_IMAGES_BLOCKED, false)
 
@@ -280,14 +285,6 @@ object Prefs {
 
     private fun csv(raw: String?): List<String> =
         raw?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
-
-    /** Bottom browser toolbar buttons in order; all choices are always tracked so new ones appear once enabled. */
-    fun browserToolbarAll(context: Context): List<String> =
-        BrowserLayout.withDefaults(
-            csv(store(context).getString(KEY_TOOLBAR, null)),
-            BrowserLayout.toolbarChoices,
-            BrowserLayout.defaultToolbar
-        )
 
     /** The buttons actually shown in the bottom toolbar, in order. */
     fun browserToolbar(context: Context): List<String> {

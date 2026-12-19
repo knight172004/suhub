@@ -17,7 +17,6 @@ import androidx.core.content.ContextCompat
 import com.suhub.app.browser.BrowserUrl
 import com.suhub.app.browser.CookieExport
 import com.suhub.app.browser.HeaderScope
-import com.suhub.app.browser.MediaAuth
 import com.suhub.app.browser.MediaClassifier
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -83,6 +82,33 @@ class DownloadService : Service() {
                     }
                 }
                 Queue.cancel(id)
+                running.remove(id)
+                try {
+                    File(Files.tempRoot(this), id).deleteRecursively()
+                } catch (_: Throwable) {
+                }
+            }
+            if (loop?.isActive != true) finishUp()
+            return START_NOT_STICKY
+        }
+
+        if (action == ACTION_PAUSE) {
+            val id = intent.getStringExtra(EXTRA_ID)
+            if (id != null) {
+                Queue.pause(id)
+                if (running.contains(id)) {
+                    try {
+                        YoutubeDL.getInstance().destroyProcessById(id)
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        connections.remove(id)?.disconnect()
+                        connections.keys.filter { it.startsWith("$id#") }.toList().forEach { key ->
+                            connections.remove(key)?.disconnect()
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
                 running.remove(id)
             }
             if (loop?.isActive != true) finishUp()
@@ -359,7 +385,8 @@ class DownloadService : Service() {
         val jarName = "task-" + task.id + ".cookies.txt"
         var cookieFile = ""
         try {
-            tempDir.deleteRecursively()
+            // A temp folder left by a paused or killed run is kept so a resume continues from it.
+            val hadTemp = tempDir.exists() && tempDir.list()?.isNotEmpty() == true
             tempDir.mkdirs()
 
             val free = Files.freeBytes(this)
@@ -372,7 +399,13 @@ class DownloadService : Service() {
             }
 
             Queue.update(task.id) {
-                it.copy(status = TaskStatus.RUNNING, progress = 0f, speed = "", eta = -1L, error = null)
+                it.copy(
+                    status = TaskStatus.RUNNING,
+                    progress = if (hadTemp) it.progress else 0f,
+                    speed = "",
+                    eta = -1L,
+                    error = null
+                )
             }
             notifyProgress(task.title, 0, "")
 
@@ -398,7 +431,8 @@ class DownloadService : Service() {
                     }
                     return
                 } catch (t: Throwable) {
-                    if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
+                    val status = Queue.statusOf(task.id)
+                    if (status == TaskStatus.CANCELLED || status == TaskStatus.PAUSED) return
                     if (Prefs.wifiOnly(this) && !Net.isWifi(this) && !Net.isVpnOrUnknown(this)) throw t
                     ErrorLog.record(this, "suhub-auto", t)
                     task = task.copy(formatId = RouteCodec.ytdlp(if (task.mode == Mode.AUDIO) FormatSelect.AUDIO else FormatSelect.VIDEO))
@@ -465,7 +499,8 @@ class DownloadService : Service() {
             var lastFailure: Throwable? = null
             var finished = false
             for (attempt in engineAttempts(task)) {
-                if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
+                val preStatus = Queue.statusOf(task.id)
+                if (preStatus == TaskStatus.CANCELLED || preStatus == TaskStatus.PAUSED) return
                 try {
                     sidecarSubs = runYtdlp(task, attempt, tempDir, cookieFile, callback)
                     finished = true
@@ -473,6 +508,8 @@ class DownloadService : Service() {
                 } catch (canceled: YoutubeDL.CanceledException) {
                     throw canceled
                 } catch (t: Throwable) {
+                    if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
+                    if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
                     lastFailure = t
                     try {
                         tempDir.listFiles()?.forEach { it.deleteRecursively() }
@@ -481,6 +518,8 @@ class DownloadService : Service() {
                 }
             }
             if (!finished) throw lastFailure ?: IOException("Download failed")
+            if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
+            if (Queue.statusOf(task.id) == TaskStatus.CANCELLED) return
 
             val output = pickOutput(tempDir) ?: throw IOException("No output file was produced")
             val expected = Checksum.decode(task.sourceHash)
@@ -531,9 +570,11 @@ class DownloadService : Service() {
             Queue.snapshot().tasks.firstOrNull { it.id == task.id }?.let { HistoryStore.add(this, it) }
             notifyProgress(title, 100, "")
         } catch (canceled: YoutubeDL.CanceledException) {
+            if (Queue.statusOf(task.id) == TaskStatus.PAUSED) return
             Queue.cancel(task.id)
         } catch (t: Throwable) {
-            if (Queue.statusOf(task.id) != TaskStatus.CANCELLED) {
+            val status = Queue.statusOf(task.id)
+            if (status != TaskStatus.CANCELLED && status != TaskStatus.PAUSED) {
                 ErrorLog.record(this, "download", t)
                 if (Prefs.wifiOnly(this) && !Net.isWifi(this) && !Net.isVpnOrUnknown(this)) {
                     Queue.update(task.id) {
@@ -551,9 +592,12 @@ class DownloadService : Service() {
                 }
             }
         } finally {
-            try {
-                tempDir.deleteRecursively()
-            } catch (_: Throwable) {
+            val paused = Queue.statusOf(task.id) == TaskStatus.PAUSED
+            if (!paused) {
+                try {
+                    tempDir.deleteRecursively()
+                } catch (_: Throwable) {
+                }
             }
             try {
                 CookieExport.clearJar(applicationContext, jarName)
@@ -664,6 +708,7 @@ class DownloadService : Service() {
         private const val NOTIF_ID = 4310
         private const val ACTION_PROCESS = "com.suhub.app.action.PROCESS"
         private const val ACTION_CANCEL = "com.suhub.app.action.CANCEL"
+        private const val ACTION_PAUSE = "com.suhub.app.action.PAUSE"
         private const val EXTRA_ID = "id"
 
         private val SPEED = Regex("""at\s+([0-9]+(?:\.[0-9]+)?\s*[KMG]?i?B/s)""")
@@ -687,6 +732,22 @@ class DownloadService : Service() {
             try {
                 context.startService(intent)
             } catch (_: Throwable) {
+            }
+        }
+
+        /** Pauses one download, keeping its temp files and the Suhub segment checkpoint. */
+        fun pause(context: Context, id: String) {
+            val status = Queue.statusOf(id) ?: return
+            if (status != TaskStatus.QUEUED && status != TaskStatus.RUNNING) return
+            Queue.pause(id)
+            if (status == TaskStatus.RUNNING) {
+                val intent = Intent(context, DownloadService::class.java)
+                    .setAction(ACTION_PAUSE)
+                    .putExtra(EXTRA_ID, id)
+                try {
+                    context.startService(intent)
+                } catch (_: Throwable) {
+                }
             }
         }
     }

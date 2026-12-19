@@ -48,7 +48,10 @@ fun BookmarksOverlay(controller: BrowserController, onClose: () -> Unit) {
         ) {
             Spacer(Modifier.height(Tokens.Space16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Bookmarks", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Bookmarks", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 TextButton(onClick = onClose) { Text("Close") }
             }
             Spacer(Modifier.height(Tokens.Space12.dp))
@@ -110,7 +113,10 @@ fun HistoryOverlay(controller: BrowserController, onClose: () -> Unit) {
         ) {
             Spacer(Modifier.height(Tokens.Space16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("History", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("History", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 if (list.isNotEmpty()) {
                     TextButton(onClick = { controller.clearHistory() }) { Text("Clear all") }
                 }

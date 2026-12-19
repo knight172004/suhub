@@ -466,11 +466,6 @@ object AdBlocker {
         return true
     }
 
-    fun cosmeticCss(context: Context, pageHost: String): String {
-        if (pageHost.isBlank()) return ""
-        return cosmeticCssFrom(engine(context), pageHost)
-    }
-
     fun cosmeticCssFrom(engine: FilterEngine, pageHost: String, pageUrl: String? = null): String {
         if (pageHost.isBlank()) return ""
         val selectors = engine.cosmeticSelectors(pageHost, pageUrl)

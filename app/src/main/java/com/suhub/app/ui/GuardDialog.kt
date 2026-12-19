@@ -111,21 +111,21 @@ fun GuardDialog(
                     contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
+                        .height(Tokens.ButtonCompact.dp)
                 ) { Text("Open in Current Tab", fontSize = 11.sp, maxLines = 1) }
                 TextButton(
                     onClick = { onOpenNewTab(remember) },
                     contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
+                        .height(Tokens.ButtonCompact.dp)
                 ) { Text("Open in New Tab", fontSize = 11.sp, maxLines = 1) }
                 TextButton(
                     onClick = { onBlock(remember) },
                     contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
+                        .height(Tokens.ButtonCompact.dp)
                 ) { Text(if (isPopup) "Block Pop-up" else "Block Redirect", fontSize = 11.sp, maxLines = 1) }
             }
         }

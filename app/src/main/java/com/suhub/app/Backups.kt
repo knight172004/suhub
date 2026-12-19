@@ -9,7 +9,9 @@ object Backups {
 
     fun queueLinks(state: QueueState): List<BackupCodec.Link> =
         state.tasks
-            .filter { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+            .filter {
+                it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING || it.status == TaskStatus.PAUSED
+            }
             .map { task ->
                 BackupCodec.Link(
                     url = task.url,

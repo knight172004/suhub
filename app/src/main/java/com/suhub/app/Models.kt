@@ -2,7 +2,7 @@ package com.suhub.app
 
 enum class Mode { VIDEO, AUDIO }
 
-enum class TaskStatus { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
+enum class TaskStatus { QUEUED, RUNNING, PAUSED, DONE, FAILED, CANCELLED }
 
 /** One download in the central queue. */
 data class Task(

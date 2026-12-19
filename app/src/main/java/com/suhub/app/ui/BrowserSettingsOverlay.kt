@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -48,6 +49,7 @@ fun BrowserSettingsOverlay(controller: BrowserController, onClose: () -> Unit) {
     var tabBar by remember { mutableStateOf(Prefs.tabBarPos(context)) }
     var tabMode by remember { mutableStateOf(Prefs.tabViewMode(context)) }
     var imagesBlocked by remember { mutableStateOf(Prefs.imagesBlockedAll(context)) }
+    var textZoom by remember { mutableStateOf(Prefs.pageTextZoom(context)) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -61,7 +63,9 @@ fun BrowserSettingsOverlay(controller: BrowserController, onClose: () -> Unit) {
                     text = "Browser settings",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 TextButton(onClick = onClose) { Text("Close") }
             }
@@ -236,6 +240,29 @@ fun BrowserSettingsOverlay(controller: BrowserController, onClose: () -> Unit) {
                         }
                     )
                 }
+                Spacer(Modifier.height(Tokens.Space20.dp))
+                Text("Page", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(Tokens.Space8.dp))
+                Row(modifier = Modifier.fillMaxWidth().height(Tokens.Row.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Text size", modifier = Modifier.weight(1f))
+                    Text(textZoom.toString() + "%", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+                Slider(
+                    value = textZoom.toFloat(),
+                    onValueChange = { raw ->
+                        val snapped = (Math.round(raw / 5f) * 5).coerceIn(80, 160)
+                        textZoom = snapped
+                    },
+                    onValueChangeFinished = { controller.setPageTextZoom(textZoom) },
+                    valueRange = 80f..160f,
+                    steps = 15,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Makes text on pages larger or smaller without changing the page layout.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
                 Spacer(Modifier.height(Tokens.Space20.dp))
             }
         }

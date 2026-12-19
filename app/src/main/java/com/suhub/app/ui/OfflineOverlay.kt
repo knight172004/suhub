@@ -65,8 +65,10 @@ fun OfflineOverlay(controller: BrowserController, onClose: () -> Unit) {
                         text = "Saved pages",
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
+                        modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                     TextButton(onClick = onClose) { Text("Close") }
                 }
                 Spacer(Modifier.height(Tokens.Space12.dp))

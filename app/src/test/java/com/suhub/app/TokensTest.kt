@@ -24,10 +24,12 @@ class TokensTest {
     @Test
     fun fixedHeightsAreSane() {
         assertEquals(56, Tokens.Row)
-        assertEquals(76, Tokens.ListItem)
         assertEquals(52, Tokens.Button)
+        assertEquals(36, Tokens.ButtonCompact)
+        assertEquals(40, Tokens.ButtonDialog)
         assertEquals(64, Tokens.NavBar)
-        assertTrue(Tokens.ListItem > Tokens.Row)
+        assertTrue(Tokens.ButtonCompact < Tokens.ButtonDialog)
+        assertTrue(Tokens.ButtonDialog < Tokens.Button)
         assertTrue(Tokens.Button >= 48)
         assertTrue(Tokens.NavBar >= Tokens.Row)
     }

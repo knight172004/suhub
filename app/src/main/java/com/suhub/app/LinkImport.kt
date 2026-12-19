@@ -22,7 +22,9 @@ object LinkImport {
     /** The active queue links, one per line. */
     fun export(state: QueueState): String =
         state.tasks
-            .filter { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+            .filter {
+                it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING || it.status == TaskStatus.PAUSED
+            }
             .map { it.url }
             .distinct()
             .joinToString("\n")

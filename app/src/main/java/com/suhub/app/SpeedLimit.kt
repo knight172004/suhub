@@ -5,7 +5,6 @@ package com.suhub.app
  * The stored value is in KB/s (0 = unlimited), applied to each download separately.
  */
 object SpeedLimit {
-    const val UNLIMITED = 0
     val choices: List<Int> = listOf(0, 512, 1024, 2048, 5120)
 
     fun label(kbps: Int): String = when {

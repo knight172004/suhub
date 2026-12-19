@@ -1,10 +1,7 @@
 package com.suhub.app.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -36,7 +32,6 @@ import com.suhub.app.Prefs
 import com.suhub.app.Tokens
 import com.suhub.app.browser.BrowserController
 import com.suhub.app.browser.BrowserStore
-import com.suhub.app.browser.BrowserUrl
 import com.suhub.app.browser.SearchSuggest
 
 @Composable
@@ -56,7 +51,7 @@ fun StartPage(controller: BrowserController, version: Int) {
                 .padding(horizontal = Tokens.Space20.dp)
         ) {
             Spacer(Modifier.height(Tokens.Space20.dp))
-            Text("Browser", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            ScreenHeader(title = "Browser")
             val searchVisible = Prefs.searchBarVisible(context)
             val searchAtTop = Prefs.searchBarPos(context) == "top"
             val searchField: @Composable () -> Unit = {

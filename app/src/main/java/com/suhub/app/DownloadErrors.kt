@@ -1,5 +1,6 @@
 package com.suhub.app
 
+import java.net.HttpURLConnection
 import java.util.Locale
 
 /**
@@ -106,4 +107,20 @@ object DownloadErrors {
         if (label !in known) return label
         return label + " · " + line
     }
+    /** HTTP status line plus the first line of the server's answer, shared by our downloaders. */
+    fun httpError(conn: HttpURLConnection): String {
+        val code = conn.responseCode
+        val reason = conn.responseMessage.orEmpty().trim()
+        val raw = conn.errorStream?.let { stream ->
+            try {
+                stream.use { it.readBytes().toString(Charsets.UTF_8) }
+            } catch (_: Throwable) {
+                ""
+            }
+        }.orEmpty()
+        val serverLine = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        val head = if (reason.isBlank()) "HTTP " + code else "HTTP " + code + " " + reason
+        return if (serverLine.isBlank()) head else head + ": " + serverLine.take(100)
+    }
+
 }

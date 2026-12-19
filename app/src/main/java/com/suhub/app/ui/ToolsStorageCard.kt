@@ -70,7 +70,9 @@ fun StorageCard() {
     LaunchedEffect(refresh) {
         val app = context.applicationContext
         val activeIds = Queue.snapshot().tasks
-            .filter { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+            .filter {
+                it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING || it.status == TaskStatus.PAUSED
+            }
             .map { it.id }
             .toSet()
         val loaded = withContext(Dispatchers.IO) {
@@ -172,7 +174,9 @@ fun StorageCard() {
                 scope.launch {
                     val app = context.applicationContext
                     val activeIds = Queue.snapshot().tasks
-                        .filter { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+                        .filter {
+                            it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING || it.status == TaskStatus.PAUSED
+                        }
                         .map { it.id }
                         .toSet()
                     val freed = withContext(Dispatchers.IO) { Files.clean(app, activeIds) }

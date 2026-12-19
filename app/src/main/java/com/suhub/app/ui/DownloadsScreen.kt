@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -238,13 +239,7 @@ fun DownloadsScreen(
             .padding(horizontal = Tokens.Space20.dp)
     ) {
         Spacer(Modifier.height(Tokens.Space20.dp))
-        Text(
-            text = "Downloads",
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        ScreenHeader(title = "Downloads")
         Spacer(Modifier.height(Tokens.Space8.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -253,13 +248,13 @@ fun DownloadsScreen(
             if (done.isNotEmpty()) {
                 OutlinedButton(
                     onClick = { Queue.clearFinished() },
-                    modifier = Modifier.height(36.dp),
+                    modifier = Modifier.height(Tokens.ButtonCompact.dp),
                     contentPadding = PaddingValues(horizontal = Tokens.Space12.dp, vertical = 0.dp)
                 ) { Text("Clear finished", fontSize = 12.sp, maxLines = 1) }
             }
             OutlinedButton(
                 onClick = { optionsOpen = true },
-                modifier = Modifier.height(36.dp),
+                modifier = Modifier.height(Tokens.ButtonCompact.dp),
                 contentPadding = PaddingValues(horizontal = Tokens.Space12.dp, vertical = 0.dp)
             ) { Text("Options", fontSize = 12.sp, maxLines = 1) }
             if (state.tasks.any { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }) {
@@ -270,7 +265,7 @@ fun DownloadsScreen(
                         Queue.setPaused(nowPaused)
                         if (!nowPaused) DownloadService.start(context)
                     },
-                    modifier = Modifier.height(36.dp),
+                    modifier = Modifier.height(Tokens.ButtonCompact.dp),
                     contentPadding = PaddingValues(horizontal = Tokens.Space12.dp, vertical = 0.dp)
                 ) { Text(if (state.paused) "Resume" else "Pause", fontSize = 12.sp, maxLines = 1) }
             }
@@ -320,7 +315,9 @@ fun DownloadsScreen(
         }
 
         active.forEach { task ->
-            ActiveRow(task)
+            key(task.id) {
+                AppearIn { ActiveRow(task) }
+            }
             Spacer(Modifier.height(Tokens.Space12.dp))
         }
 
@@ -335,7 +332,11 @@ fun DownloadsScreen(
                 } else {
                     null
                 }
-                DoneRow(task = task, onPlay = playAction, onDelete = { pendingDelete = task })
+                key(task.id) {
+                    AppearIn {
+                        DoneRow(task = task, onPlay = playAction, onDelete = { pendingDelete = task })
+                    }
+                }
                 Spacer(Modifier.height(Tokens.Space12.dp))
             }
         }
@@ -461,15 +462,15 @@ private fun DownloadOptionsDialog(
                 )
                 Spacer(Modifier.height(Tokens.Space8.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = onChangeFolder, modifier = Modifier.height(40.dp)) { Text("Change folder") }
+                    OutlinedButton(onClick = onChangeFolder, modifier = Modifier.height(Tokens.ButtonDialog.dp)) { Text("Change folder") }
                     Spacer(Modifier.weight(1f))
-                    OutlinedButton(onClick = onClearFinished, modifier = Modifier.height(40.dp)) { Text("Clear finished") }
+                    OutlinedButton(onClick = onClearFinished, modifier = Modifier.height(Tokens.ButtonDialog.dp)) { Text("Clear finished") }
                 }
                 Spacer(Modifier.height(Tokens.Space8.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = onExport, modifier = Modifier.height(40.dp)) { Text("Export links") }
+                    OutlinedButton(onClick = onExport, modifier = Modifier.height(Tokens.ButtonDialog.dp)) { Text("Export links") }
                     Spacer(Modifier.weight(1f))
-                    OutlinedButton(onClick = onImport, modifier = Modifier.height(40.dp)) { Text("Import links") }
+                    OutlinedButton(onClick = onImport, modifier = Modifier.height(Tokens.ButtonDialog.dp)) { Text("Import links") }
                 }
                 note?.let {
                     Spacer(Modifier.height(Tokens.Space8.dp))
@@ -502,18 +503,19 @@ private fun DashboardCard(active: Int, speed: String, doneToday: Int, free: Stri
 
 @Composable
 private fun Metric(label: String, value: String, modifier: Modifier) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
         Text(
             text = label,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(Tokens.Space4.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -548,11 +550,18 @@ private fun ActiveRow(task: Task) {
             Spacer(Modifier.height(Tokens.Space8.dp))
             when (task.status) {
                 TaskStatus.QUEUED -> Text("Waiting", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TaskStatus.RUNNING -> {
-                    LinearProgressIndicator(
-                        progress = task.progress.coerceIn(0f, 1f),
-                        modifier = Modifier.fillMaxWidth().height(6.dp)
+                TaskStatus.PAUSED -> {
+                    val bits = ArrayList<String>()
+                    bits.add("Paused")
+                    if (task.progress > 0f) bits.add(Format.percent(task.progress))
+                    Text(
+                        text = bits.joinToString(" · "),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 13.sp
                     )
+                }
+                TaskStatus.RUNNING -> {
+                    SmoothProgress(progress = task.progress)
                     Spacer(Modifier.height(Tokens.Space4.dp))
                     val eta = Format.duration(task.eta)
                     val bits = ArrayList<String>()
@@ -600,6 +609,18 @@ private fun ActiveRow(task: Task) {
                                 )
                             }
                         }
+                        TextButton(onClick = {
+                            DownloadService.pause(context, task.id)
+                        }) { Text("Pause") }
+                        TextButton(onClick = {
+                            DownloadService.cancel(context, task.id)
+                        }) { Text("Cancel") }
+                    }
+                    TaskStatus.PAUSED -> {
+                        TextButton(onClick = {
+                            Queue.resume(task.id)
+                            DownloadService.start(context)
+                        }) { Text("Resume") }
                         TextButton(onClick = {
                             DownloadService.cancel(context, task.id)
                         }) { Text("Cancel") }

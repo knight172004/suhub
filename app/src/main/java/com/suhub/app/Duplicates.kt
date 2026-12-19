@@ -8,7 +8,8 @@ object Duplicates {
         listOf(url.trim(), mode.name, formatId.orEmpty(), if (direct) "direct" else "engine").joinToString("|")
 
     fun isBlocked(status: TaskStatus): Boolean =
-        status == TaskStatus.QUEUED || status == TaskStatus.RUNNING || status == TaskStatus.DONE
+        status == TaskStatus.QUEUED || status == TaskStatus.RUNNING ||
+            status == TaskStatus.PAUSED || status == TaskStatus.DONE
 
     fun find(existing: List<Task>, candidate: Task): Task? {
         val wanted = key(candidate)
@@ -38,6 +39,7 @@ object Duplicates {
     fun message(duplicate: Task): String = when (duplicate.status) {
         TaskStatus.DONE -> "Already downloaded"
         TaskStatus.RUNNING -> "Already downloading"
+        TaskStatus.PAUSED -> "Already paused in downloads"
         else -> "Already in downloads"
     }
 }

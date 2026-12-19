@@ -226,6 +226,7 @@ class BrowserController(private val context: Context) : BrowserHost {
         settings.userAgentString = UserAgentChoice.resolve(desktop, Prefs.customUserAgent(app), defaultUa)
         settings.useWideViewPort = desktop
         settings.loadWithOverviewMode = desktop
+        settings.textZoom = Prefs.pageTextZoom(app)
     }
 
     override fun applySiteSettings(web: WebView?, url: String?) {
@@ -870,10 +871,6 @@ class BrowserController(private val context: Context) : BrowserHost {
         dataVersion += 1
     }
 
-    fun dismissGuardPrompt() {
-        blockGuardPrompt(false)
-    }
-
     fun setGuardMode(mode: GuardMode) {
         Prefs.setGuardMode(app, mode)
         dataVersion += 1
@@ -1107,6 +1104,19 @@ class BrowserController(private val context: Context) : BrowserHost {
         dataVersion += 1
         showNotice(if (value) "Media auto-detect on" else "Media auto-detect off")
         activeTab()?.let { tab -> if (tab.url != null) reload(tab) }
+    }
+
+    fun setPageTextZoom(percent: Int) {
+        Prefs.setPageTextZoom(app, percent)
+        val zoom = Prefs.pageTextZoom(app)
+        views.values.forEach { web ->
+            try {
+                web.settings.textZoom = zoom
+            } catch (_: Throwable) {
+            }
+        }
+        dataVersion += 1
+        showNotice("Page text " + Prefs.pageTextZoom(app) + "%")
     }
 
     fun setDesktopMode(value: Boolean) {
@@ -1496,8 +1506,6 @@ class BrowserController(private val context: Context) : BrowserHost {
         showNotice("Restored " + group.tabs.size + " tab" + (if (group.tabs.size == 1) "" else "s"))
         saveSession()
     }
-
-    fun tabHistory(tab: BrowserTab): List<String> = tab.history.toList()
 
     fun navigateInput(tab: BrowserTab, raw: String) {
         val target = BrowserUrl.normalizeInput(raw, Prefs.searchEngine(app))

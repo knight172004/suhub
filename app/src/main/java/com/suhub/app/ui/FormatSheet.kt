@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suhub.app.Files
 import com.suhub.app.FormatOption
-import com.suhub.app.FormatKind
 import com.suhub.app.MediaFormats
 import com.suhub.app.Mode
 import com.suhub.app.Prefs
@@ -59,7 +58,10 @@ fun FormatSheet(
         ) {
             Spacer(Modifier.height(Tokens.Space16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Formats", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Formats", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 TextButton(onClick = onClose) { Text("Done") }
             }
             Column(

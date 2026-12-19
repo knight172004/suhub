@@ -24,8 +24,9 @@ object Tokens {
     const val Chart = 36
 
     const val Row = 56
-    const val ListItem = 76
     const val Button = 52
+    const val ButtonCompact = 36
+    const val ButtonDialog = 40
     const val NavBar = 64
 
     val spacing: List<Int> = listOf(Space4, Space8, Space12, Space16, Space20, Space24)

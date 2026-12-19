@@ -40,7 +40,10 @@ fun MediaOverlay(tab: BrowserTab, controller: BrowserController, onClose: () -> 
         ) {
             Spacer(Modifier.height(Tokens.Space16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Found media", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Found media", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 if (tab.media.size > 1) {
                     TextButton(onClick = {
                         controller.downloadAllMedia(tab)

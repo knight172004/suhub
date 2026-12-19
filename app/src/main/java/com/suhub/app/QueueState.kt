@@ -98,8 +98,26 @@ data class QueueState(
         copy(tasks = tasks.map { if (it.id == id) block(it) else it })
 
     fun cancel(id: String): QueueState = update(id) { task ->
-        if (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING) {
+        if (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING || task.status == TaskStatus.PAUSED) {
             task.copy(status = TaskStatus.CANCELLED, speed = "", eta = -1L)
+        } else {
+            task
+        }
+    }
+
+    /** Pauses one waiting or running task; a paused task keeps its progress for a resume. */
+    fun pause(id: String): QueueState = update(id) { task ->
+        if (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING) {
+            task.copy(status = TaskStatus.PAUSED, speed = "", eta = -1L)
+        } else {
+            task
+        }
+    }
+
+    /** Resumes one paused task; it rejoins the waiting lane with its progress kept. */
+    fun resume(id: String): QueueState = update(id) { task ->
+        if (task.status == TaskStatus.PAUSED) {
+            task.copy(status = TaskStatus.QUEUED, speed = "", eta = -1L, error = null)
         } else {
             task
         }
@@ -127,11 +145,15 @@ data class QueueState(
     fun remove(id: String): QueueState = copy(tasks = tasks.filterNot { it.id == id })
 
     fun clearFinished(): QueueState = copy(
-        tasks = tasks.filter { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+        tasks = tasks.filter {
+            it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING || it.status == TaskStatus.PAUSED
+        }
     )
 
     fun hasActive(): Boolean =
-        tasks.any { it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING }
+        tasks.any {
+            it.status == TaskStatus.QUEUED || it.status == TaskStatus.RUNNING || it.status == TaskStatus.PAUSED
+        }
 
     fun runningCount(): Int = tasks.count { it.status == TaskStatus.RUNNING }
 

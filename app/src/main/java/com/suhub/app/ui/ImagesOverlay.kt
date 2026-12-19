@@ -62,7 +62,10 @@ fun ImagesOverlay(controller: BrowserController, onClose: () -> Unit) {
             Spacer(Modifier.height(Tokens.Space16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Images", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("Images", fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                     Text(
                         text = if (loading) "Reading the page…" else images.size.toString() + " images" + (if (host.isNotBlank()) " on " + host else ""),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
