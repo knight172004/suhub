@@ -62,6 +62,7 @@ object Files {
 
     fun safeName(raw: String): String {
         var name = raw.replace('/', '_').replace('\u0000', '_').trim()
+        if (Restrict.enabled()) name = Templates.restrict(name)
         if (name.isEmpty()) name = "suhub-" + System.currentTimeMillis()
         if (name.length > 120) {
             val dot = name.lastIndexOf('.')
