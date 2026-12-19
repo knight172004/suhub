@@ -9,6 +9,7 @@ class SuhubApp : Application() {
         super.onCreate()
         installCrashLog()
         AppInfo.init(this)
+        Restrict.init(this)
         Queues.initAll(this)
         Engine.prepare(this)
         ScheduleWork.arm(this)

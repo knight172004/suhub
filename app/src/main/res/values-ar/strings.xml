@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Suhub</string>
+    <string name="notif_channel_name">التنزيلات</string>
+
+    <!-- Settings screen -->
+    <string name="settings_title">الإعدادات</string>
+    <string name="settings_entry_note">التحديثات والشبكة والتنزيلات واستكشاف الأخطاء</string>
+    <string name="back">رجوع</string>
+    <string name="open_link">فتح الرابط</string>
+
+    <!-- Troubleshooting -->
+    <string name="troubleshooting_title">استكشاف الأخطاء وإصلاحها</string>
+    <string name="troubleshooting_body">هل واجهت خطأ؟ قبل الإبلاغ عن مشكلة جديدة، يرجى البحث في أدوات تتبع المشاكل. لقد عولجت العديد من المشاكل الشائعة وتوثيقها بالفعل هناك.</string>
+    <string name="issue_suhub">Suhub Issue Tracker</string>
+    <string name="issue_ytdlp">yt-dlp Issue Tracker</string>
+
+    <!-- Update -->
+    <string name="section_update">تحديث</string>
+    <string name="engine_update_title">قم بتحديث yt-dlp</string>
+    <string name="engine_version_unknown">لم يتم التثبيت بعد</string>
+    <string name="engine_version_preparing">جارٍ التجهيز…</string>
+    <string name="engine_version_failed">فشل: %1$s</string>
+    <string name="refresh_engine">تحديث</string>
+    <string name="engine_up_to_date">المحرك محدَّث بالفعل</string>
+    <string name="engine_updated_to">تم تحديث المحرك إلى %1$s</string>
+    <string name="engine_latest">أحدث إصدار</string>
+    <string name="engine_update_failed">فشل التحديث: %1$s</string>
+    <string name="update_channel">قناة التحديث</string>
+    <string name="channel_stable">Stable</string>
+    <string name="channel_nightly">Nightly</string>
+    <string name="additional_settings">إعدادات إضافية</string>
+    <string name="auto_update">التحديث التلقائي</string>
+    <string name="interval_off">إيقاف</string>
+    <string name="interval_daily">كل يوم</string>
+    <string name="interval_weekly">كل اسبوع</string>
+    <string name="interval_monthly">كل شهر</string>
+    <string name="cancel">إلغاء</string>
+    <string name="ok">نعم</string>
+
+    <!-- Network -->
+    <string name="section_network">شبكة</string>
+    <string name="cookies_title">كوكيز</string>
+    <string name="cookies_note">استخدم ملفات تعريف الارتباط بتنسيق Netscape للتنزيلات</string>
+
+    <!-- Download manager -->
+    <string name="section_download_manager">مدير التحميل</string>
+    <string name="restrict_filenames">تقييد أسماء الملفات</string>
+    <string name="restrict_filenames_note">حدد أسماء الملفات بأحرف محددة لضمان التوافق</string>
+
+    <!-- General -->
+    <string name="section_general">عام</string>
+    <string name="theme">المظهر</string>
+    <string name="theme_dark">داكن</string>
+    <string name="theme_black">أسود حقيقي</string>
+    <string name="theme_light">فاتح</string>
+    <string name="theme_wallpaper">ألوان الخلفية</string>
+    <string name="reduce_motion">تقليل الحركة</string>
+    <string name="reduce_motion_note">يوقف حركات التطبيق. عند الإيقاف يتبع التطبيق إعداد الحركة في الهاتف.</string>
+    <string name="search_engine">محرك البحث</string>
+    <string name="embed_subtitles">دمج الترجمة</string>
+    <string name="subtitle_languages">لغات الترجمة</string>
+    <string name="subtitle_off">إيقاف</string>
+    <string name="subtitle_auto">تلقائي</string>
+
+    <!-- Filename -->
+    <string name="section_filename">اسم الملف</string>
+    <string name="filename_example">مثال: %1$s</string>
+    <string name="reset">إعادة التعيين</string>
+</resources>

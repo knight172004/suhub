@@ -11,11 +11,30 @@ object Templates {
 
     private val ILLEGAL = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
     private val SPACES = Regex("""\s+""")
+    private val UNSAFE_CHARS = Regex("""[^A-Za-z0-9._-]+""")
+    private val MULTI_UNDERSCORE = Regex("""_+""")
+
+    /**
+     * Restrict file names: keeps only ASCII letters, digits, dot, underscore and hyphen, and turns
+     * every other run of characters (spaces, accents, non-Latin letters) into one underscore.
+     * Used when the restrict file names switch is on so the name is accepted everywhere.
+     */
+    fun restrict(raw: String): String {
+        val dot = raw.lastIndexOf('.')
+        val hasExt = dot > 0 && raw.length - dot <= 6 && raw.substring(dot + 1).all { it.isLetterOrDigit() }
+        val stemRaw = if (hasExt) raw.substring(0, dot) else raw
+        val extRaw = if (hasExt) raw.substring(dot + 1) else ""
+        var stem = stemRaw.replace(UNSAFE_CHARS, "_").replace(MULTI_UNDERSCORE, "_").trim('_', ' ')
+        if (stem.isEmpty()) stem = "suhub"
+        val ext = extRaw.replace(UNSAFE_CHARS, "")
+        return if (ext.isEmpty()) stem else stem + "." + ext
+    }
 
     /** Removes characters no file system accepts and trims the result to a sane length. */
-    fun sanitize(raw: String): String {
+    fun sanitize(raw: String, restricted: Boolean = false): String {
         var name = raw.replace(ILLEGAL, "_")
         name = name.replace(SPACES, " ").trim().trim('.')
+        if (restricted) name = restrict(name)
         if (name.isEmpty()) name = "suhub"
         if (name.length > 120) {
             val dot = name.lastIndexOf('.')
@@ -45,7 +64,8 @@ object Templates {
         quality: String = "1080p",
         ext: String = "mp4",
         date: String = today(),
-        index: Int = 1
+        index: Int = 1,
+        restricted: Boolean = false
     ): String {
         val filled = substitute(
             normalize(pattern),
@@ -58,7 +78,7 @@ object Templates {
                 "{index}" to indexLabel(index)
             )
         )
-        return sanitize(filled)
+        return sanitize(filled, restricted)
     }
 
     /**

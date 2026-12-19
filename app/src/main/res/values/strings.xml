@@ -2,4 +2,69 @@
 <resources>
     <string name="app_name">Suhub</string>
     <string name="notif_channel_name">Downloads</string>
+
+    <!-- Settings screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_entry_note">Updates, network, downloads and troubleshooting</string>
+    <string name="back">Back</string>
+    <string name="open_link">Open link</string>
+
+    <!-- Troubleshooting -->
+    <string name="troubleshooting_title">Troubleshooting</string>
+    <string name="troubleshooting_body">Facing an error? Before reporting a new issue, search the issue trackers. Many common problems are already known and documented there.</string>
+    <string name="issue_suhub">Suhub Issue Tracker</string>
+    <string name="issue_ytdlp">yt-dlp Issue Tracker</string>
+
+    <!-- Update -->
+    <string name="section_update">Update</string>
+    <string name="engine_update_title">Update yt-dlp</string>
+    <string name="engine_version_unknown">Not installed yet</string>
+    <string name="engine_version_preparing">Preparing…</string>
+    <string name="engine_version_failed">Failed: %1$s</string>
+    <string name="refresh_engine">Refresh</string>
+    <string name="engine_up_to_date">Engine is up to date</string>
+    <string name="engine_updated_to">Engine updated to %1$s</string>
+    <string name="engine_latest">the latest version</string>
+    <string name="engine_update_failed">Update failed: %1$s</string>
+    <string name="update_channel">Update channel</string>
+    <string name="channel_stable">Stable</string>
+    <string name="channel_nightly">Nightly</string>
+    <string name="additional_settings">Additional settings</string>
+    <string name="auto_update">Auto update</string>
+    <string name="interval_off">Off</string>
+    <string name="interval_daily">Every day</string>
+    <string name="interval_weekly">Every week</string>
+    <string name="interval_monthly">Every month</string>
+    <string name="cancel">Cancel</string>
+    <string name="ok">OK</string>
+
+    <!-- Network -->
+    <string name="section_network">Network</string>
+    <string name="cookies_title">Cookies</string>
+    <string name="cookies_note">Uses Netscape-format cookie files for downloads</string>
+
+    <!-- Download manager -->
+    <string name="section_download_manager">Download manager</string>
+    <string name="restrict_filenames">Restrict file names</string>
+    <string name="restrict_filenames_note">Limit file names to safe characters for compatibility</string>
+
+    <!-- General -->
+    <string name="section_general">General</string>
+    <string name="theme">Theme</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_black">True black</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_wallpaper">Wallpaper colour</string>
+    <string name="reduce_motion">Reduce motion</string>
+    <string name="reduce_motion_note">Turns off the app’s animations. Off follows the phone’s animation setting.</string>
+    <string name="search_engine">Search engine</string>
+    <string name="embed_subtitles">Embed subtitles</string>
+    <string name="subtitle_languages">Subtitle languages</string>
+    <string name="subtitle_off">Off</string>
+    <string name="subtitle_auto">Auto</string>
+
+    <!-- Filename -->
+    <string name="section_filename">Filename</string>
+    <string name="filename_example">Example: %1$s</string>
+    <string name="reset">Reset</string>
 </resources>

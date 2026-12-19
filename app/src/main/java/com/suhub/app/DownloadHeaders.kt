@@ -70,7 +70,8 @@ object DownloadHeaders {
         fragments: Int,
         speedLimitKbps: Int,
         stream: Boolean,
-        ffmpegReady: Boolean
+        ffmpegReady: Boolean,
+        restrictFilenames: Boolean = Restrict.enabled()
     ): List<Pair<String, String?>> {
         val out = ArrayList<Pair<String, String?>>()
         out.add("--no-mtime" to null)
@@ -80,6 +81,7 @@ object DownloadHeaders {
         out.add("--socket-timeout" to "30")
         if (fragments > 1) out.add("--concurrent-fragments" to fragments.toString())
         SpeedLimit.ytdlpArg(speedLimitKbps)?.let { out.add("--limit-rate" to it) }
+        if (restrictFilenames) out.add("--restrict-filenames" to null)
         val headers = if (target.page) pageArgs(task, target.url, cookieFile) else ytdlpArgsFor(task, target.url)
         for ((key, value) in headers) out.add(key to value)
         if (stream) out.add(FormatSelect.hlsPreferArg(ffmpegReady) to null)
